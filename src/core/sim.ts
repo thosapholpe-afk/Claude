@@ -17,6 +17,9 @@ export interface SerialLine {
   kind: "out" | "err" | "sys" | "in";
 }
 
+/** Simulated time one pass through an Arduino loop() takes. */
+const LOOP_COST_MS = 0.1;
+
 export interface SimSnapshot {
   t: number;
   running: boolean;
@@ -85,6 +88,12 @@ export class SimEngine implements Hal {
   }
   interrupts = new Map<string, { fn: () => unknown; mode: string; last: number }>();
   t = 0;
+  /** Simulated time the current frame runs up to. */
+  frameTarget = 0;
+  /** The firmware was just woken and has not parked in a sleep yet. */
+  awake = false;
+  /** Simulated time of the last physics (post) solve. */
+  lastPostT = 0;
   running = false;
   paused = false;
   speed = 1;
@@ -218,6 +227,7 @@ export class SimEngine implements Hal {
   sleep(ms: number): Promise<void> {
     if (this.stopRequested) return Promise.reject(STOP);
     if (ms <= 0) return this.yieldNow(true);
+    this.awake = false;
     return new Promise<void>((resolve, reject) => {
       const s: Sleeper = { t: this.t + ms, seq: this.seq++, resolve, reject };
       // sorted insert
@@ -292,7 +302,10 @@ export class SimEngine implements Hal {
     d.dacV = undefined;
     if (d.toneHz) d.toneHz = undefined;
     const e = this.edges.get(pinId) ?? { rise: -1e9, fall: -1e9 };
-    if (!prev && d.level) e.rise = this.t;
+    if (!prev && d.level) {
+      e.rise = this.t;
+      d.rises = (d.rises ?? 0) + 1;
+    }
     if (prev && !d.level) e.fall = this.t;
     this.edges.set(pinId, e);
     this.version++;
@@ -505,6 +518,8 @@ export class SimEngine implements Hal {
     this.setRunning(true);
     this.paused = false;
     this.t = 0;
+    this.frameTarget = 0;
+    this.lastPostT = 0;
     this.drives.clear();
     this.edges.clear();
     this.mems.clear();
@@ -579,8 +594,14 @@ export class SimEngine implements Hal {
         await prog.setup();
         for (;;) {
           await prog.loop();
-          // cooperative: only hand control back when this burst has used its wall-time slice
-          await this.yieldNow(false);
+          // every pass through loop() costs real time on a microcontroller (~100 µs with a few
+          // analogReads), so micros() advances and fast control / step loops keep their timing.
+          // Inside the current frame that is just a clock tick; at the frame edge it waits.
+          const next = this.t + LOOP_COST_MS;
+          if (next <= this.frameTarget && (!this.sleepers.length || this.sleepers[0].t > next)) {
+            this.t = next;
+            await this.yieldNow(false);
+          } else await this.sleep(LOOP_COST_MS);
         }
       } else {
         await fn(...values);
@@ -656,6 +677,7 @@ export class SimEngine implements Hal {
     if (this.inFrame || this.paused || !this.running) return;
     this.inFrame = true;
     const target = this.t + realDt * this.speed;
+    this.frameTarget = target;
     const wall0 = performance.now();
     let lag = false;
     try {
@@ -667,14 +689,16 @@ export class SimEngine implements Hal {
           break;
         }
         if (!this.sleepers.length || this.sleepers[0].t > target) {
-          // the program may be mid-yield on its way to the next delay(): give it two more slices
-          if (settle++ >= 2) break;
+          // the program may be mid-yield on its way to the next delay(): give it a few more
+          // slices (more while it is awake after a wake-up) before the clock jumps to the frame end
+          if (settle++ >= (this.awake ? 8 : 2)) break;
           await macrotask();
           continue;
         }
         settle = 0;
         const s = this.sleepers.shift()!;
         this.t = Math.max(this.t, s.t);
+        this.awake = true;
         s.resolve();
         await macrotask();
         this.checkInterrupts();
@@ -685,7 +709,10 @@ export class SimEngine implements Hal {
       }
       this.rebuildTopology(false);
       this.checkInterrupts();
-      this.publishFrame(realDt * this.speed, lag);
+      // physics advances by the simulated time that actually elapsed (less than the wall frame when lagging)
+      const simDt = Math.max(0, this.t - this.lastPostT);
+      this.lastPostT = this.t;
+      this.publishFrame(simDt, lag);
     } finally {
       this.inFrame = false;
     }
@@ -780,6 +807,7 @@ function dedupe(d: Diagnostic[]) {
 const KNOWN_INCLUDES = new Set([
   "Arduino.h", "Servo.h", "ESP32Servo.h", "DHT.h", "Adafruit_BME280.h", "Adafruit_BMP280.h", "BH1750.h", "OneWire.h", "DallasTemperature.h", "DHT_U.h", "Adafruit_Sensor.h", "Wire.h", "LiquidCrystal_I2C.h", "Adafruit_NeoPixel.h",
   "WiFi.h", "ESP8266WiFi.h", "ESP8266HTTPClient.h", "PubSubClient.h", "SPI.h", "WiFiClientSecure.h", "HTTPClient.h", "Preferences.h", "math.h", "stdio.h", "stdlib.h", "string.h",
+  "AccelStepper.h",
 ]);
 
 export { topicMatch };

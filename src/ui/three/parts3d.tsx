@@ -1728,6 +1728,87 @@ function AirSupplyModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// stepper motor and the inverted-pendulum rig
+// ---------------------------------------------------------------------------
+function StepperModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
+  const L = useLive(inst.id);
+  const shaft = useRef<THREE.Group>(null);
+  useFrame(() => {
+    if (shaft.current) shaft.current.rotation.y = -THREE.MathUtils.degToRad(L?.angle ?? 0);
+  });
+  const c = def.w / 2;
+  return (
+    <group>
+      <RoundedBox args={[def.w - 1, 20, 21]} radius={1.2} smoothness={3} position={[c, 10, 10.75]} castShadow receiveShadow>
+        <meshStandardMaterial color="#2b2f35" roughness={0.45} metalness={0.5} />
+      </RoundedBox>
+      <mesh position={[c, 20.6, 10.75]}>
+        <cylinderGeometry args={[5.6, 5.6, 1.2, 32]} />
+        <meshStandardMaterial {...METAL} />
+      </mesh>
+      <group ref={shaft} position={[c, 21.2, 10.75]}>
+        <mesh position={[0, 3, 0]} castShadow>
+          <cylinderGeometry args={[1.3, 1.3, 6, 20]} />
+          <meshStandardMaterial color="#e6ebef" roughness={0.15} metalness={0.95} />
+        </mesh>
+        <mesh position={[0, 5.2, 1.3]}>
+          <boxGeometry args={[2.4, 1.2, 0.6]} />
+          <meshStandardMaterial color="#ff5f6d" />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function PendulumRigModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const cart = useRef<THREE.Group>(null);
+  const rod = useRef<THREE.Group>(null);
+  useFrame((_, dt) => {
+    const pos = Math.max(0, Math.min(1, L?.pos ?? 0.5));
+    if (cart.current) cart.current.position.x = THREE.MathUtils.damp(cart.current.position.x, 14 + pos * 132, 40, dt);
+    if (rod.current) rod.current.rotation.z = -THREE.MathUtils.degToRad(L?.angle ?? 0);
+  });
+  const up = Math.abs(L?.angle ?? 99) < 12;
+  const z = 55;
+  return (
+    <group>
+      {/* rail and end blocks */}
+      <mesh position={[80, 4, z]} castShadow receiveShadow>
+        <boxGeometry args={[148, 6, 8]} />
+        <meshStandardMaterial color="#c3cad1" roughness={0.35} metalness={0.7} />
+      </mesh>
+      <mesh position={[10, 10, z]} castShadow>
+        <boxGeometry args={[16, 16, 16]} />
+        <meshStandardMaterial color="#2b2f35" roughness={0.45} metalness={0.5} />
+      </mesh>
+      <mesh position={[151, 7, z]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[4, 4, 6, 20]} />
+        <meshStandardMaterial color="#c3cad1" metalness={0.7} roughness={0.3} />
+      </mesh>
+      <group ref={cart} position={[80, 0, z]}>
+        <mesh position={[0, 11, 0]} castShadow>
+          <boxGeometry args={[22, 8, 14]} />
+          <meshStandardMaterial color="#1d6ff2" roughness={0.4} metalness={0.3} />
+        </mesh>
+        {/* pendulum pivots on the front of the cart */}
+        <group ref={rod} position={[0, 15, 8]}>
+          <mesh position={[0, 30, 0]} castShadow>
+            <cylinderGeometry args={[0.9, 0.9, 60, 12]} />
+            <meshStandardMaterial color="#d9dee3" roughness={0.2} metalness={0.9} />
+          </mesh>
+          <mesh position={[0, 60, 0]} castShadow>
+            <sphereGeometry args={[3.4, 24, 16]} />
+            <meshStandardMaterial color={up ? "#f5c542" : "#ff5f6d"} roughness={0.35} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  );
+}
+
 export function PartModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
   switch (def.type) {
     case "led":
@@ -1777,6 +1858,10 @@ export function PartModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
       return <Motor3Model inst={inst} def={def} />;
     case "cylinder":
       return <CylinderModel inst={inst} def={def} />;
+    case "stepper":
+      return <StepperModel inst={inst} def={def} />;
+    case "pendulum-rig":
+      return <PendulumRigModel inst={inst} />;
     case "valve52":
     case "valve52d":
       return <ValveModel inst={inst} def={def} />;

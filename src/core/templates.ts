@@ -1033,6 +1033,44 @@ while True:
 
   // ------------------------------------------------------------------ PLC / industrial control
   {
+    id: "pendulum-pid",
+    name: "Inverted pendulum PID (stepper)",
+    thai: "ลูกตุ้มกลับหัวบนราง คุมด้วย PID + สเต็ปเปอร์",
+    description: "Arduino Mega balances a cart-pole: the pendulum angle (A0) and cart position (A1) feed a PID loop at 200 Hz that sets the speed of a NEMA 17 through an A4988 (1/16 step, AccelStepper). Hold the rig while running to push the pendulum.",
+    icon: "cpu",
+    boards: ["arduino-mega"],
+    parts: [
+      { id: "RIG", type: "pendulum-rig", label: "RIG", dx: 135, dy: -70 },
+      { id: "DRV", type: "a4988", label: "DRV", dx: 120, dy: 50 },
+      { id: "PSU", type: "psu24", label: "PSU", dx: 160, dy: 50 },
+    ],
+    wiring: [
+      ["DRV.STEP", "board.d2"],
+      ["DRV.DIR", "board.d3"],
+      ["DRV.EN", "board.d4"],
+      ["DRV.MS1", "board.5v"],
+      ["DRV.MS2", "board.5v"],
+      ["DRV.MS3", "board.5v"],
+      ["DRV.RST", "DRV.SLP"],
+      ["DRV.VDD", "board.5v"],
+      ["DRV.GND", "board.gnd1"],
+      ["DRV.VMOT", "PSU.VP"],
+      ["DRV.PGND", "PSU.VN"],
+      ["PSU.VN", "board.gnd2"],
+      ["RIG.A+", "DRV.1A"],
+      ["RIG.A-", "DRV.1B"],
+      ["RIG.B+", "DRV.2A"],
+      ["RIG.B-", "DRV.2B"],
+      ["RIG.VCC", "board.5v"],
+      ["RIG.GND", "board.gnd1"],
+      ["RIG.ANG", "board.a0"],
+      ["RIG.POS", "board.a1"],
+      ["RIG.LIML", "board.d18"],
+      ["RIG.LIMR", "board.d19"],
+    ],
+    code: { arduino: () => PENDULUM_CODE },
+  },
+  {
     id: "plc-start-stop",
     name: "PLC: motor start/stop (DOL)",
     thai: "PLC สตาร์ท/สต็อปมอเตอร์ 3 เฟส",
@@ -1362,3 +1400,91 @@ export function instantiateTemplate(t: Template, boardId: string, langPref?: Lan
   if (t.scenarioParams) scenario.params = { ...scenario.params, ...t.scenarioParams };
   return { parts, wires, lang, code, scenario, log };
 }
+
+const PENDULUM_CODE = `// Inverted pendulum on a rail — PID balancing with an A4988 + NEMA 17 (Arduino Mega)
+#include <AccelStepper.h>
+
+const int STEP_PIN = 2;
+const int DIR_PIN = 3;
+const int EN_PIN = 4;          // A4988 EN is active-LOW
+const int ANGLE_PIN = A0;      // pendulum angle: 1/2 VCC = upright, + = leaning right
+const int CART_PIN = A1;       // cart position: 1/2 VCC = centre of the rail
+const int LIMIT_L = 18;        // LOW at the left end of the rail
+const int LIMIT_R = 19;        // LOW at the right end
+
+// mechanics: 200 steps/rev x 1/16 microstep (MS1-MS3 high), GT2 belt = 40 mm per rev
+const float STEPS_PER_M = 200.0 * 16 / 0.040;   // 80 000 steps per metre
+const float RAIL_M = 0.6;
+
+// PID on the pendulum angle; the output is the cart acceleration (m/s^2 per rad)
+float Kp = 50.0;
+float Ki = 0.5;
+float Kd = 6.0;
+// outer loop that keeps the cart near the middle of the rail
+float Kx = 5.0;
+float Kv = 6.0;
+
+AccelStepper stepper(AccelStepper::DRIVER, STEP_PIN, DIR_PIN);
+
+float integral = 0;
+float lastErr = 0;
+float cartSpeed = 0;           // commanded cart speed (m/s)
+unsigned long lastUs = 0;
+bool balancing = true;
+int tick = 0;
+
+float angleRad() {
+  return (analogRead(ANGLE_PIN) / 1023.0 - 0.5) * 2 * PI;
+}
+
+float cartM() {
+  return (analogRead(CART_PIN) / 1023.0 - 0.5) * RAIL_M;
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(EN_PIN, OUTPUT);
+  digitalWrite(EN_PIN, LOW);            // enable the driver
+  pinMode(LIMIT_L, INPUT_PULLUP);
+  pinMode(LIMIT_R, INPUT_PULLUP);
+  stepper.setMaxSpeed(2.0 * STEPS_PER_M);
+  lastErr = angleRad();
+  lastUs = micros();
+  Serial.println("Inverted pendulum: PID balancing");
+}
+
+void loop() {
+  unsigned long now = micros();
+  if (now - lastUs >= 5000) {           // 200 Hz control loop
+    float dt = (now - lastUs) / 1000000.0;
+    lastUs = now;
+    float theta = angleRad();
+    float x = cartM();
+    if (balancing && fabs(theta) < 0.6) {
+      float err = theta;                // setpoint: upright (0 rad)
+      integral = constrain(integral + err * dt, -0.2, 0.2);
+      float deriv = (err - lastErr) / dt;
+      float accel = Kp * err + Ki * integral + Kd * deriv   // move the cart under the pendulum
+                  + Kx * x + Kv * cartSpeed;                // and drift back to the centre
+      cartSpeed = constrain(cartSpeed + accel * dt, -1.5, 1.5);
+    } else {
+      balancing = false;                // it fell over: stop the cart
+      cartSpeed = 0;
+    }
+    lastErr = theta;
+    if (digitalRead(LIMIT_L) == LOW && cartSpeed < 0) cartSpeed = 0;
+    if (digitalRead(LIMIT_R) == LOW && cartSpeed > 0) cartSpeed = 0;
+    stepper.setSpeed(cartSpeed * STEPS_PER_M);
+    tick++;
+    if (tick % 10 == 0) {               // 20 Hz telemetry for the plotter
+      Serial.print("angle:");
+      Serial.print(theta * 57.2958, 2);
+      Serial.print(",cart_mm:");
+      Serial.print(x * 1000, 1);
+      Serial.print(",speed:");
+      Serial.println(cartSpeed, 3);
+    }
+  }
+  stepper.runSpeed();
+}
+`;

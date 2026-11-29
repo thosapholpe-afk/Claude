@@ -127,6 +127,8 @@ function formatC(fmt: string, args: unknown[]): string {
 function printable(x: unknown, fmt?: unknown): string {
   if (x instanceof Char) return x.toString();
   if (typeof x === "number") {
+    // print(float, n) means n decimals; print(int, BIN/OCT/HEX) means a base
+    if (typeof fmt === "number" && !Number.isInteger(x) && Number.isFinite(x) && fmt >= 0 && fmt <= 10) return x.toFixed(fmt);
     if (fmt === 16) return (Math.trunc(x) >>> 0).toString(16).toUpperCase();
     if (fmt === 2) return (Math.trunc(x) >>> 0).toString(2);
     if (fmt === 8) return (Math.trunc(x) >>> 0).toString(8);
@@ -253,6 +255,178 @@ export function createArduinoGlobals(hal: Hal): Record<string, unknown> {
       if (this.pinId) hal.writeDigital(this.pinId, 0);
       this.pinId = undefined;
     }
+  }
+
+  // ----------------------------------------------------------------- AccelStepper
+  /**
+   * Step/direction driver control (AccelStepper library). Steps are integrated from
+   * simulated time on every run()/runSpeed() call and handed to the driver wired to the
+   * STEP pin, so the motor moves at the commanded rate without one event per pulse.
+   */
+  class AccelStepper {
+    static FUNCTION = 0;
+    static DRIVER = 1;
+    static FULL2WIRE = 2;
+    static FULL3WIRE = 3;
+    static FULL4WIRE = 4;
+    static HALF3WIRE = 6;
+    static HALF4WIRE = 8;
+    stepPin?: string;
+    dirPin?: string;
+    enPin?: string;
+    pos = 0;
+    target = 0;
+    spd = 0;
+    maxSpd = 1;
+    acc = 0;
+    frac = 0;
+    last = -1;
+    dirInv = false;
+    enInv = false;
+    driverId: string | null | undefined = undefined;
+    dirLvl = -1;
+    constructor(iface?: unknown, p1?: unknown, p2?: unknown) {
+      if (toNum(iface ?? 1) === 1) {
+        this.stepPin = P(p1 ?? 2);
+        this.dirPin = P(p2 ?? 3);
+      } else hal.warn("AccelStepper: only the DRIVER (step/dir) interface is simulated — use a stepper driver such as the A4988");
+      if (this.stepPin) hal.setMode(this.stepPin, "OUTPUT");
+      if (this.dirPin) hal.setMode(this.dirPin, "OUTPUT");
+    }
+    private publish() {
+      if (!this.stepPin) return;
+      if (this.driverId === undefined) this.driverId = hal.findPart(this.stepPin, ["a4988"])?.id ?? null;
+      if (this.driverId) hal.setLib(this.driverId, { pos: this.pos, speed: this.spd });
+      if (this.dirPin) {
+        const lvl = (this.spd >= 0) !== this.dirInv ? 1 : 0;
+        if (this.dirLvl !== lvl) {
+          this.dirLvl = lvl;
+          hal.writeDigital(this.dirPin, lvl);
+        }
+      }
+    }
+    private advance(toTarget: boolean) {
+      const now = hal.nowMs() / 1000;
+      if (this.last < 0) {
+        this.last = now;
+        this.publish();
+        return false;
+      }
+      const dt = now - this.last;
+      if (dt <= 0) return false;
+      this.last = now;
+      if (toTarget) {
+        const togo = this.target - this.pos;
+        const a = this.acc > 0 ? this.acc : 1e9;
+        if (togo === 0 && Math.abs(this.spd) <= a * dt) {
+          this.spd = 0;
+          this.frac = 0;
+          this.publish();
+          return false;
+        }
+        const dir = Math.sign(togo) || -Math.sign(this.spd);
+        const brake = (this.spd * this.spd) / (2 * a);
+        if (Math.sign(this.spd) === dir && Math.abs(togo) <= brake) this.spd -= dir * a * dt;
+        else this.spd += dir * a * dt;
+        this.spd = Math.max(-this.maxSpd, Math.min(this.maxSpd, this.spd));
+      }
+      this.frac += this.spd * dt;
+      let steps = Math.trunc(this.frac);
+      if (toTarget) {
+        const togo = this.target - this.pos;
+        if (togo !== 0 && Math.sign(steps) === Math.sign(togo) && Math.abs(steps) > Math.abs(togo)) steps = togo;
+      }
+      if (steps) {
+        this.frac -= steps;
+        this.pos += steps;
+      }
+      this.publish();
+      return steps !== 0;
+    }
+    setMaxSpeed(v: unknown) {
+      this.maxSpd = Math.abs(toNum(v));
+    }
+    maxSpeed() {
+      return this.maxSpd;
+    }
+    setAcceleration(a: unknown) {
+      this.acc = Math.abs(toNum(a));
+    }
+    acceleration() {
+      return this.acc;
+    }
+    setSpeed(v: unknown) {
+      this.spd = Math.max(-this.maxSpd, Math.min(this.maxSpd, toNum(v)));
+    }
+    speed() {
+      return this.spd;
+    }
+    runSpeed() {
+      return this.advance(false);
+    }
+    run() {
+      this.advance(true);
+      return this.pos !== this.target || this.spd !== 0;
+    }
+    moveTo(p: unknown) {
+      this.target = Math.round(toNum(p));
+    }
+    move(d: unknown) {
+      this.target = this.pos + Math.round(toNum(d));
+    }
+    currentPosition() {
+      return this.pos;
+    }
+    targetPosition() {
+      return this.target;
+    }
+    distanceToGo() {
+      return this.target - this.pos;
+    }
+    setCurrentPosition(p: unknown) {
+      this.pos = this.target = Math.round(toNum(p));
+      this.spd = 0;
+      this.frac = 0;
+      this.publish();
+    }
+    stop() {
+      if (!this.spd) return;
+      const a = this.acc || 1e9;
+      this.target = this.pos + Math.sign(this.spd) * Math.ceil((this.spd * this.spd) / (2 * a));
+    }
+    isRunning() {
+      return this.spd !== 0 || this.target !== this.pos;
+    }
+    async runToPosition() {
+      while (this.run()) await hal.sleep(0.1);
+    }
+    async runToNewPosition(p: unknown) {
+      this.moveTo(p);
+      await this.runToPosition();
+    }
+    runSpeedToPosition() {
+      if (this.pos === this.target) return false;
+      if (Math.sign(this.spd) !== Math.sign(this.target - this.pos)) this.spd = Math.abs(this.spd) * Math.sign(this.target - this.pos);
+      return this.advance(false);
+    }
+    setEnablePin(p: unknown) {
+      this.enPin = P(p);
+      if (this.enPin) {
+        hal.setMode(this.enPin, "OUTPUT");
+        this.enableOutputs();
+      }
+    }
+    setPinsInverted(dirInv?: unknown, _stepInv?: unknown, enInv?: unknown) {
+      this.dirInv = !!toNum(dirInv ?? 0);
+      this.enInv = !!toNum(enInv ?? 0);
+    }
+    enableOutputs() {
+      if (this.enPin) hal.writeDigital(this.enPin, this.enInv ? 0 : 1);
+    }
+    disableOutputs() {
+      if (this.enPin) hal.writeDigital(this.enPin, this.enInv ? 1 : 0);
+    }
+    setMinPulseWidth() {}
   }
 
   // ----------------------------------------------------------------- DHT
@@ -821,7 +995,8 @@ export function createArduinoGlobals(hal: Hal): Record<string, unknown> {
     millis: () => Math.floor(hal.nowMs()),
     micros: () => Math.floor(hal.nowMs() * 1000),
     delay: (ms: unknown) => hal.sleep(Math.max(0, toNum(ms))),
-    delayMicroseconds: (us: unknown) => (toNum(us) >= 1000 ? hal.sleep(toNum(us) / 1000) : hal.yieldNow()),
+    // advances simulated time too, so bit-banged step pulses and µs timing keep their rate
+    delayMicroseconds: (us: unknown) => hal.sleep(Math.max(0, toNum(us)) / 1000),
     yield: () => hal.yieldNow(true),
     // digital / analog
     pinMode: (p: unknown, mode: unknown) => {
@@ -1024,6 +1199,7 @@ export function createArduinoGlobals(hal: Hal): Record<string, unknown> {
     IPAddress,
     PubSubClient,
     Servo,
+    AccelStepper,
     ESP32PWM: class {
       static allocateTimer() {}
     },

@@ -12,6 +12,8 @@ export interface Drive {
   servoUs?: number;
   toneHz?: number;
   dacV?: number;
+  /** Rising edges written by the firmware so far (step pulses). */
+  rises?: number;
 }
 
 export interface Diagnostic {
@@ -245,7 +247,7 @@ export class CircuitSolver {
           if (d.mode !== "OUTPUT") continue;
           if (nodeOfBoard(pinId) === n) {
             const p = board.pins.find((x) => x.id === pinId);
-            return { servoUs: d.servoUs, toneHz: d.toneHz, level: d.level, gpio: p?.gpio };
+            return { servoUs: d.servoUs, toneHz: d.toneHz, level: d.level, gpio: p?.gpio, rises: d.rises ?? 0 };
           }
         }
         return undefined;
@@ -294,6 +296,18 @@ export class CircuitSolver {
             return bfs(n, signalOf, 1);
           },
           lib: lib.get(inst.id) ?? {},
+          peer: (pinId, types) => {
+            const n = topo.nodeOf.get(epKey(inst.id, pinId)) ?? -1;
+            if (n < 0) return undefined;
+            for (const key of topo.members[n] ?? []) {
+              const pid = key.slice(0, key.lastIndexOf(":"));
+              if (pid === inst.id) continue;
+              const other = parts.find((x) => x.id === pid);
+              if (!other || (types && !types.includes(other.type))) continue;
+              return { id: other.id, type: other.type, props: other.props, mem: mems.get(other.id) ?? {}, lib: lib.get(other.id) ?? {} };
+            }
+            return undefined;
+          },
         };
         const out = def.post(ctx);
         live.set(inst.id, out);

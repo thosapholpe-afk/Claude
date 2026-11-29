@@ -35,6 +35,7 @@ const QUALIFIERS = new Set(["const", "static", "volatile", "extern", "inline", "
 export const CLASSES = new Set([
   "Servo", "DHT", "LiquidCrystal_I2C", "Adafruit_NeoPixel", "WiFiClient", "PubSubClient", "IPAddress", "WiFiClientSecure",
   "ESP32PWM", "HTTPClient", "Preferences", "OneWire", "DallasTemperature", "Adafruit_BME280", "Adafruit_BMP280", "BH1750",
+  "AccelStepper",
 ]);
 const INTEGRAL = new Set(["int", "long", "short", "byte", "word", "unsigned", "signed", "size_t", "uint8_t", "int8_t", "uint16_t", "int16_t", "uint32_t", "int32_t", "uint64_t", "int64_t"]);
 const BLOCKING = new Set(["delay", "delayMicroseconds", "yield"]);

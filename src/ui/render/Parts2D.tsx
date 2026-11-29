@@ -909,6 +909,146 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
         </g>
       );
     }
+    case "a4988": {
+      const on = !!L.on;
+      return (
+        <g>
+          <rect x={0.3} y={0.6} width={15.24} height={20.32} rx={0.8} fill="#000" opacity={0.3} filter="url(#tc-soft)" />
+          <rect width={15.24} height={20.32} rx={0.8} fill="#b8232c" stroke="#7a141a" strokeWidth={0.2} />
+          {/* heatsink fins over the chip */}
+          <rect x={4.2} y={6.2} width={6.8} height={7.4} rx={0.4} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.15} />
+          {[0, 1, 2, 3, 4].map((i) => (
+            <rect key={i} x={4.6 + i * 1.3} y={6.4} width={0.6} height={7} fill="#9aa3ab" />
+          ))}
+          {/* current-limit trimmer */}
+          <circle cx={7.62} cy={3} r={1.4} fill="#eeeae0" stroke="#8d8a80" strokeWidth={0.15} />
+          <rect x={7.32} y={1.9} width={0.6} height={2.2} fill="#8d8a80" />
+          <text x={7.62} y={16.2} fontSize={1.5} textAnchor="middle" fill="#fff" fontFamily="Chakra Petch" fontWeight={700}>
+            A4988
+          </text>
+          <text x={7.62} y={18} fontSize={1.05} textAnchor="middle" fill="#ffd9d9" fontFamily="IBM Plex Mono">
+            {L.text?.[0] ?? "1/1 step"}
+          </text>
+          <circle cx={11.8} cy={3} r={0.55} fill={on ? "#3d8bff" : "#4a1a1d"} />
+          {def.pins.map((pp) => {
+            const left = pp.x < 7.62;
+            return (
+              <g key={pp.id}>
+                <rect x={pp.x - 0.65} y={pp.y - 0.65} width={1.3} height={1.3} fill="#d9b44a" stroke="#8a6d1d" strokeWidth={0.12} />
+                <text x={left ? pp.x + 1.1 : pp.x - 1.1} y={pp.y + 0.4} fontSize={0.95} textAnchor={left ? "start" : "end"} fill="#fff" fontFamily="IBM Plex Mono">
+                  {pp.label.split(" ")[0]}
+                </text>
+              </g>
+            );
+          })}
+        </g>
+      );
+    }
+    case "stepper": {
+      const ang = L.angle ?? 0;
+      const wires = ["#1b1b1b", "#22a34a", "#d32f2f", "#2f6fd6"];
+      return (
+        <g>
+          {def.pins.map((pp, i) => (
+            <path key={pp.id} d={`M ${pp.x} ${pp.y} V 22 Q ${pp.x} 21 ${11.43 + (i - 1.5) * 1.6} 20.6`} stroke={wires[i]} strokeWidth={0.7} fill="none" />
+          ))}
+          <rect x={0.4} y={0.6} width={22.86} height={21.5} rx={2} fill="#000" opacity={0.3} filter="url(#tc-soft)" />
+          <rect width={22.86} height={21.5} rx={2} fill="#2b2f35" stroke="#15181c" strokeWidth={0.3} />
+          <rect x={1.4} y={1.4} width={20.06} height={18.7} rx={1.6} fill="#3a3f46" />
+          {[
+            [2.8, 2.8],
+            [20.06, 2.8],
+            [2.8, 18.7],
+            [20.06, 18.7],
+          ].map(([x, y]) => (
+            <circle key={`${x}-${y}`} cx={x} cy={y} r={0.9} fill="#15181c" />
+          ))}
+          <circle cx={11.43} cy={10.75} r={5.6} fill="url(#tc-metal)" stroke="#5b636b" strokeWidth={0.25} />
+          <g transform={`rotate(${ang} 11.43 10.75)`}>
+            <circle cx={11.43} cy={10.75} r={2} fill="#d9dee3" stroke="#7d868f" strokeWidth={0.2} />
+            <rect x={10.43} y={8.85} width={2} height={0.7} fill="#7d868f" />
+          </g>
+          <text x={11.43} y={20.4} fontSize={1.3} textAnchor="middle" fill="#cfd3d8" fontFamily="Chakra Petch">
+            NEMA 17 · {Math.round(L.reading ?? 0)} rpm
+          </text>
+          {def.pins.map((pp) => (
+            <g key={`l${pp.id}`}>
+              <circle cx={pp.x} cy={pp.y} r={0.8} fill="#d9b44a" />
+              <text x={pp.x} y={pp.y + 2.3} fontSize={1} textAnchor="middle" fill="var(--text-2)" fontFamily="IBM Plex Mono">
+                {pp.label}
+              </text>
+            </g>
+          ))}
+        </g>
+      );
+    }
+    case "pendulum-rig": {
+      const pos = Math.max(0, Math.min(1, L.pos ?? 0.5));
+      const th = ((L.angle ?? 0) * Math.PI) / 180;
+      const cx = 14 + pos * 132;
+      const px = cx;
+      const py = 79;
+      const rod = 60;
+      const ex = px + rod * Math.sin(th);
+      const ey = py - rod * Math.cos(th);
+      const upright = Math.abs(L.angle ?? 99) < 12;
+      return (
+        <g>
+          <rect x={0.6} y={0.6} width={160} height={102} rx={2} fill="#000" opacity={0.18} filter="url(#tc-soft)" />
+          <rect width={160} height={102} rx={2} fill="rgba(20,32,60,0.55)" stroke="rgba(125,211,252,0.35)" strokeWidth={0.3} />
+          {/* rail: 2020 extrusion with end plates */}
+          <rect x={6} y={88} width={148} height={6} rx={0.6} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.2} />
+          <line x1={6} y1={91} x2={154} y2={91} stroke="#7d868f" strokeWidth={0.4} />
+          {/* belt between the motor pulley and the idler */}
+          <line x1={12} y1={86.2} x2={150} y2={86.2} stroke="#1b1b1b" strokeWidth={0.7} />
+          <line x1={12} y1={95.8} x2={150} y2={95.8} stroke="#1b1b1b" strokeWidth={0.7} />
+          <circle cx={151} cy={91} r={4.4} fill="#c3cad1" stroke="#6f7880" strokeWidth={0.3} />
+          {/* motor */}
+          <rect x={1} y={80} width={18} height={18} rx={1.2} fill="#2b2f35" stroke="#15181c" strokeWidth={0.3} />
+          <circle cx={10} cy={89} r={4.6} fill="url(#tc-metal)" />
+          <text x={10} y={99.8} fontSize={1.4} textAnchor="middle" fill="var(--text-2)" fontFamily="Chakra Petch">
+            NEMA 17
+          </text>
+          {/* limit switches */}
+          {[
+            [8, L.leds?.[0]],
+            [148, L.leds?.[1]],
+          ].map(([x, on]) => (
+            <g key={String(x)}>
+              <rect x={Number(x) - 2} y={82} width={4} height={4} rx={0.5} fill="#1f5fa8" />
+              <circle cx={Number(x)} cy={81} r={0.8} fill={on ? "#ff3b30" : "#4d2a28"} />
+            </g>
+          ))}
+          {/* cart */}
+          <rect x={cx - 11} y={78.5} width={22} height={9} rx={1.2} fill="#1d6ff2" stroke="#0b2552" strokeWidth={0.3} />
+          <rect x={cx - 9} y={86.8} width={18} height={1.6} fill="#0b2552" />
+          {/* pendulum */}
+          <line x1={px} y1={py} x2={ex} y2={ey} stroke="#d9dee3" strokeWidth={1.8} strokeLinecap="round" />
+          <line x1={px} y1={py} x2={ex} y2={ey} stroke="#8b949c" strokeWidth={0.5} strokeLinecap="round" />
+          <circle cx={ex} cy={ey} r={3.4} fill={upright ? "#f5c542" : "#ff5f6d"} stroke="#3a2a00" strokeWidth={0.3} />
+          <circle cx={px} cy={py} r={1.6} fill="#0b2552" stroke="#7dd3fc" strokeWidth={0.4} />
+          {/* readouts */}
+          <text x={4} y={6} fontSize={2.6} fill="#e8f0ff" fontFamily="Chakra Petch" fontWeight={700}>
+            {inst.label} · inverted pendulum
+          </text>
+          <text x={156} y={6} fontSize={2.4} textAnchor="end" fill={upright ? "#7dd3fc" : "#ff8a95"} fontFamily="IBM Plex Mono" fontWeight={600}>
+            θ {(L.angle ?? 0).toFixed(1)}°
+          </text>
+          <text x={156} y={9.6} fontSize={1.9} textAnchor="end" fill="#a7b6d6" fontFamily="IBM Plex Mono">
+            {L.text?.[0] ?? "x 0 mm"}
+          </text>
+          <rect x={2} y={103.5} width={130} height={6} rx={1} fill="rgba(11,37,82,0.7)" />
+          {def.pins.map((pp) => (
+            <g key={pp.id}>
+              <circle cx={pp.x} cy={pp.y} r={0.9} fill="#d9b44a" />
+              <text x={pp.x} y={pp.y - 1.6} fontSize={1.15} textAnchor="middle" fill="#cfe0ff" fontFamily="IBM Plex Mono">
+                {pp.label}
+              </text>
+            </g>
+          ))}
+        </g>
+      );
+    }
     case "air-supply": {
       const bar = Number(L.reading ?? 0);
       const open = L.on !== false;

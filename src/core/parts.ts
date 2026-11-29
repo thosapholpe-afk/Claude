@@ -1,4 +1,4 @@
-import type { BoardDef, Cap, CustomSensorDef, EnvKey, PartCategory, PartPin, PinRole, PropSpec } from "./types";
+import type { BoardDef, Cap, CustomSensorDef, EnvKey, PartCategory, PartInstance, PartPin, PinRole, PropSpec } from "./types";
 import { type EnvState, vibAccel, vnoise } from "./env";
 
 /** Live visual / measured state a part exposes after each solve. */
@@ -53,9 +53,11 @@ export interface PostCtx extends StampCtx {
   /** PWM duty cycle driving a pin's net (1 when driven steadily). */
   duty(pin: string): number;
   /** Signal metadata (servo pulse, tone) of the GPIO driving this pin's net. */
-  signal(pin: string): { servoUs?: number; toneHz?: number; level?: number; gpio?: number } | undefined;
+  signal(pin: string): { servoUs?: number; toneHz?: number; level?: number; gpio?: number; rises?: number } | undefined;
   /** Library-level device state written by firmware shims. */
   lib: Record<string, unknown>;
+  /** Another part wired to this pin (optionally of given types): its props, memory and library state. */
+  peer(pin: string, types?: string[]): { id: string; type: string; props: PartInstance["props"]; mem: Record<string, number>; lib: Record<string, unknown> } | undefined;
 }
 
 export interface PartDef {
@@ -104,6 +106,15 @@ export interface PartLayout {
 }
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+
+/** Motor revolutions from a stepper driver seen through the wires (fresh AccelStepper position when present). */
+function stepperRevs(drv: { mem: Record<string, number>; lib: Record<string, unknown> }) {
+  const ms = drv.mem.ms || 1;
+  const spr = drv.mem.spr || 200;
+  let us = drv.mem.us ?? 0;
+  if (typeof drv.lib.pos === "number" && drv.mem.libBase !== undefined && drv.mem.active) us = drv.lib.pos - drv.mem.libBase;
+  return us / (spr * ms);
+}
 const pin = (id: string, label: string, x: number, y: number, role: PinRole, need?: Cap): PartPin => ({ id, label, x, y, role, need });
 
 const LED_VF: Record<string, number> = { red: 1.9, orange: 2.0, yellow: 2.05, green: 2.2, blue: 2.95, white: 3.0 };
@@ -1189,6 +1200,200 @@ export const PARTS: PartDef[] = [
       const el = on ? c.t - (c.mem.since ?? c.t) : 0;
       c.mem.done = on && el >= Number(c.props.delay ?? 3) ? 1 : 0;
       return { indicator: on, on: Boolean(c.mem.done), reading: el, readingUnit: "s" };
+    },
+  },
+  // ------------------------------------------------------------------ steppers & motion rigs
+  {
+    type: "a4988",
+    name: "A4988 stepper driver",
+    category: "actuator",
+    description: "Step/dir stepper driver module. STEP pulses (or the AccelStepper library) move the motor one microstep each in the DIR direction; EN is active-low; MS1-MS3 pick 1, 1/2, 1/4, 1/8 or 1/16 microstepping. Needs 8–35 V on VMOT and 3–5.5 V on VDD. Tie RST to SLP.",
+    w: 15.24,
+    h: 20.32,
+    h3: 12,
+    pins: [
+      pin("EN", "EN", 1.27, 1.27, "passive"),
+      pin("MS1", "MS1", 1.27, 3.81, "passive"),
+      pin("MS2", "MS2", 1.27, 6.35, "passive"),
+      pin("MS3", "MS3", 1.27, 8.89, "passive"),
+      pin("RST", "RST", 1.27, 11.43, "passive"),
+      pin("SLP", "SLP", 1.27, 13.97, "passive"),
+      pin("STEP", "STEP", 1.27, 16.51, "digital-in", "digital"),
+      pin("DIR", "DIR", 1.27, 19.05, "digital-in", "digital"),
+      pin("VMOT", "VMOT", 13.97, 1.27, "passive"),
+      pin("PGND", "GND (motor)", 13.97, 3.81, "passive"),
+      pin("2B", "2B", 13.97, 6.35, "passive"),
+      pin("2A", "2A", 13.97, 8.89, "passive"),
+      pin("1A", "1A", 13.97, 11.43, "passive"),
+      pin("1B", "1B", 13.97, 13.97, "passive"),
+      pin("VDD", "VDD", 13.97, 16.51, "vcc"),
+      pin("GND", "GND", 13.97, 19.05, "gnd"),
+    ],
+    props: [{ key: "steps", label: "Motor steps / rev", type: "number", default: 200, min: 24, max: 400, step: 1 }],
+    keywords: ["stepper driver", "a4988", "drv8825", "step dir", "สเต็ปเปอร์ไดรเวอร์", "ไดรเวอร์สเต็ป"],
+    stamp: (c) => {
+      for (const p of ["EN", "MS1", "MS2", "MS3"]) c.R(c.n(p), c.n("GND"), 100_000); // internal pull-downs
+      c.R(c.n("VDD"), c.n("GND"), 5000);
+      c.R(c.n("VMOT"), c.n("PGND"), c.mem.active ? 40 : 20_000);
+    },
+    post: (c) => {
+      const vm = c.v(c.n("VMOT")) - c.v(c.n("PGND"));
+      const vdd = c.v(c.n("VDD")) - c.v(c.n("GND"));
+      const hi = (p: string) => c.n(p) >= 0 && c.v(c.n(p)) - c.v(c.n("GND")) > Math.max(1.5, vdd * 0.5);
+      const ms = hi("MS1") ? (hi("MS2") ? (hi("MS3") ? 16 : 8) : 2) : hi("MS2") ? 4 : 1;
+      const enabled = !hi("EN");
+      const powered = vm > 8 && vdd > 2.5;
+      const active = powered && enabled;
+      const rises = c.signal("STEP")?.rises ?? 0;
+      const dRise = rises - (c.mem.rises ?? 0);
+      c.mem.rises = rises;
+      let us = c.mem.us ?? 0;
+      const libPos = typeof c.lib.pos === "number" ? c.lib.pos : undefined;
+      if (libPos !== undefined) {
+        // AccelStepper reports its absolute position; while the driver is off the motor ignores it
+        if (c.mem.libBase === undefined || !active) c.mem.libBase = libPos - us;
+        else us = libPos - c.mem.libBase;
+      } else if (active) us += dRise * (hi("DIR") ? 1 : -1);
+      const spr = Number(c.props.steps ?? 200);
+      const revs = us / (spr * ms);
+      const rpm = c.dt > 0 ? ((revs - (c.mem.revs ?? revs)) / c.dt) * 60 : 0;
+      c.mem.us = us;
+      c.mem.ms = ms;
+      c.mem.revs = revs;
+      c.mem.active = active ? 1 : 0;
+      c.mem.spr = spr;
+      return {
+        on: active,
+        indicator: powered,
+        reading: rpm,
+        readingUnit: "rpm",
+        text: [`1/${ms} step`, `${Math.round(us)} steps`],
+        warn: vm > 35 ? "VMOT above 35 V — the A4988 would be destroyed" : vm < 8 ? "No motor supply on VMOT (8–35 V)" : vdd < 2.5 ? "VDD (logic 3–5.5 V) not powered" : undefined,
+      };
+    },
+  },
+  {
+    type: "stepper",
+    name: "Stepper motor NEMA 17",
+    category: "actuator",
+    description: "1.8° (200 steps/rev) bipolar stepper. Coil A on A+/A- (black/green), coil B on B+/B- (red/blue); wire them to a stepper driver's 1A/1B and 2A/2B.",
+    w: 22.86,
+    h: 27.94,
+    h3: 48,
+    pins: [pin("A+", "A+", 3.81, 25.4, "passive"), pin("A-", "A-", 8.89, 25.4, "passive"), pin("B+", "B+", 13.97, 25.4, "passive"), pin("B-", "B-", 19.05, 25.4, "passive")],
+    props: [],
+    keywords: ["stepper", "nema17", "step motor", "สเต็ปเปอร์มอเตอร์", "สเต็ปมอเตอร์"],
+    post: (c) => {
+      const drv = c.peer("A+", ["a4988"]) ?? c.peer("A-", ["a4988"]);
+      const bOk = !!(c.peer("B+", ["a4988"]) ?? c.peer("B-", ["a4988"]));
+      const revs = drv && bOk ? stepperRevs(drv) : c.mem.revs ?? 0;
+      const rpm = c.dt > 0 ? ((revs - (c.mem.revs ?? revs)) / c.dt) * 60 : 0;
+      c.mem.revs = revs;
+      return { angle: (revs * 360) % 360, speed: Math.round(rpm), on: Math.abs(rpm) > 0.5, reading: rpm, readingUnit: "rpm", warn: !drv ? "Coils not wired to a stepper driver" : !bOk ? "Coil B not connected — the motor only twitches" : undefined };
+    },
+  },
+  {
+    type: "pendulum-rig",
+    name: "Inverted pendulum on a rail",
+    category: "actuator",
+    description: "Cart-pole rig: a NEMA 17 (coils A+/A-/B+/B-) drives the cart along a 600 mm rail through a GT2 belt (40 mm/rev). ANG gives the pendulum angle as a voltage (½ VCC = upright, + leaning right), POS the cart position (½ VCC = centre), LIML/LIMR go low at the rail ends. Click and hold it while running to push the pendulum.",
+    w: 160,
+    h: 110,
+    h3: 90,
+    pins: [
+      pin("A+", "A+", 7.62, 107.95, "passive"),
+      pin("A-", "A-", 12.7, 107.95, "passive"),
+      pin("B+", "B+", 17.78, 107.95, "passive"),
+      pin("B-", "B-", 22.86, 107.95, "passive"),
+      pin("VCC", "VCC", 96.52, 107.95, "vcc"),
+      pin("GND", "GND", 101.6, 107.95, "gnd"),
+      pin("ANG", "ANG", 106.68, 107.95, "analog", "adc"),
+      pin("POS", "POS", 111.76, 107.95, "analog", "adc"),
+      pin("LIML", "LIML", 116.84, 107.95, "digital-out", "digital"),
+      pin("LIMR", "LIMR", 121.92, 107.95, "digital-out", "digital"),
+    ],
+    props: [
+      { key: "length", label: "Pendulum length", type: "number", default: 300, min: 100, max: 800, step: 10, unit: "mm" },
+      { key: "rail", label: "Rail length", type: "number", default: 600, min: 300, max: 1500, step: 50, unit: "mm" },
+      { key: "pulley", label: "Belt travel per rev", type: "number", default: 40, min: 10, max: 120, step: 1, unit: "mm" },
+      { key: "start", label: "Start angle", type: "number", default: 3, min: -30, max: 30, step: 0.5, unit: "°" },
+      { key: "friction", label: "Pivot friction", type: "range", default: 0.04, min: 0, max: 1, step: 0.01 },
+    ],
+    pressable: true,
+    keywords: ["inverted pendulum", "cart pole", "pendulum", "balance", "pid", "ลูกตุ้มกลับหัว", "ลูกตุ้ม", "ราง"],
+    stamp: (c) => {
+      const vcc = Math.max(0, c.v(c.n("VCC")) - c.v(c.n("GND")));
+      const rail = Number(c.props.rail ?? 600);
+      const th = c.mem.th ?? 0;
+      c.R(c.n("VCC"), c.n("GND"), 2000);
+      c.V(c.n("ANG"), c.n("GND"), vcc * (0.5 + th / (2 * Math.PI)), 50);
+      c.V(c.n("POS"), c.n("GND"), vcc * clamp(0.5 + ((c.mem.x ?? 0) * 1000) / rail, 0, 1), 50);
+      c.V(c.n("LIML"), c.n("GND"), c.mem.limL ? 0 : vcc, 1000);
+      c.V(c.n("LIMR"), c.n("GND"), c.mem.limR ? 0 : vcc, 1000);
+    },
+    post: (c) => {
+      const rail = Number(c.props.rail ?? 600);
+      const L = Number(c.props.length ?? 300) / 1000;
+      const pulley = Number(c.props.pulley ?? 40);
+      const damp = Number(c.input.friction ?? c.props.friction ?? 0.04);
+      const drv = c.peer("A+", ["a4988"]) ?? c.peer("A-", ["a4988"]);
+      const bOk = !!(c.peer("B+", ["a4988"]) ?? c.peer("B-", ["a4988"]));
+      const revs = drv && bOk ? stepperRevs(drv) : null;
+      const half = rail / 2 - 30;
+      if (c.mem.init === undefined) {
+        c.mem.init = 1;
+        c.mem.th = (Number(c.props.start ?? 3) * Math.PI) / 180;
+        c.mem.om = 0;
+        c.mem.x = 0;
+        c.mem.v = 0;
+        c.mem.base = revs ?? 0;
+        c.mem.slip = 0;
+      }
+      // cart follows the motor until it hits an end of the rail, then the motor skips steps
+      let x = revs === null ? (c.mem.x ?? 0) * 1000 : (revs - c.mem.base) * pulley - c.mem.slip;
+      let hit = 0;
+      if (x > half) {
+        c.mem.slip += x - half;
+        x = half;
+        hit = 1;
+      } else if (x < -half) {
+        c.mem.slip += x + half;
+        x = -half;
+        hit = -1;
+      }
+      const dt = Math.max(1e-4, c.dt);
+      const xm = x / 1000;
+      const v = (xm - c.mem.x) / dt;
+      const a = clamp((v - c.mem.v) / dt, -80, 80);
+      c.mem.x = xm;
+      c.mem.v = v;
+      // uniform rod on a pivot: θ'' = 3/(2L)·(g·sinθ − a·cosθ) − friction·θ'   (θ = 0 upright, + leaning right)
+      let th = c.mem.th;
+      let om = c.mem.om;
+      const push = c.input.pressed ? 6 : 0;
+      const n = Math.max(1, Math.ceil(dt / 0.001));
+      const h = dt / n;
+      for (let i = 0; i < n; i++) {
+        const al = (3 / (2 * L)) * (9.81 * Math.sin(th) - a * Math.cos(th)) - damp * om + push;
+        om += al * h;
+        th += om * h;
+      }
+      th = Math.atan2(Math.sin(th), Math.cos(th));
+      c.mem.th = th;
+      c.mem.om = om;
+      c.mem.limL = x <= -half + 0.5 ? 1 : 0;
+      c.mem.limR = x >= half - 0.5 ? 1 : 0;
+      const deg = (th * 180) / Math.PI;
+      return {
+        pos: (x + rail / 2) / rail,
+        angle: deg,
+        reading: deg,
+        readingUnit: "°",
+        on: Math.abs(deg) < 12,
+        leds: [!!c.mem.limL, !!c.mem.limR],
+        text: [`x ${x.toFixed(0)} mm`, `θ ${deg.toFixed(1)}°`],
+        warn: !drv ? "Motor coils not wired to a stepper driver" : !bOk ? "Coil B not connected — the motor only twitches" : hit ? "The cart hit the end of the rail" : undefined,
+      };
     },
   },
   // ------------------------------------------------------------------ pneumatics
