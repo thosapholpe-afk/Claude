@@ -3,7 +3,7 @@
  * Projects are playing cards in two decks, microcontroller (blue) and PLC (gold);
  * the chosen deck fans out across the whole screen. "New project" asks for a name first.
  */
-import { ChevronLeft, ChevronRight, Copy, Cpu, Factory, LogOut, Moon, Pencil, Plus, Sun, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Cpu, Factory, Link2, LogOut, Moon, Pencil, Plus, Sun, Trash2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { BOARDS, getBoard } from "../core/boards";
@@ -16,6 +16,7 @@ import { newId } from "../core/wiring";
 import { deleteProject, listProjects, openProject, saveProject } from "../lib/persist";
 import { useStudio } from "../store";
 import { wirePath } from "./Canvas";
+import { ClaudeLinkModal } from "./ClaudeLink";
 import { Brand } from "./Logo";
 import { MascotCta } from "./Mascot";
 import { Modal } from "./Modals";
@@ -383,6 +384,8 @@ function NewProjectDialog({ onClose, initialMode }: { onClose: () => void; initi
 export function ProjectsHome() {
   const user = useStudio((s) => s.user);
   const theme = useStudio((s) => s.theme);
+  const modal = useStudio((s) => s.modal);
+  const link = useStudio((s) => s.link);
   const [rev, setRev] = useState(0);
   const [creating, setCreating] = useState(false);
   const projects = useMemo(() => {
@@ -404,6 +407,15 @@ export function ProjectsHome() {
       <header className="home-top">
         <Brand size={28} />
         <span className="spacer" />
+        <button
+          className={`btn ghost home-link s-${link.on ? link.status : "off"}`}
+          onClick={() => useStudio.setState({ modal: "claude" })}
+          title="Let Claude build and test circuits in this tab"
+        >
+          <Link2 size={15} />
+          <span>Claude link</span>
+          <i className="cl-dot" />
+        </button>
         <button
           className="btn icon ghost"
           aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
@@ -473,6 +485,7 @@ export function ProjectsHome() {
         </motion.div>
       </AnimatePresence>
       <AnimatePresence>{creating && <NewProjectDialog initialMode={deck} onClose={() => setCreating(false)} />}</AnimatePresence>
+      {modal === "claude" && <ClaudeLinkModal />}
     </div>
   );
 }

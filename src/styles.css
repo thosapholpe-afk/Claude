@@ -5822,3 +5822,32 @@ body {
     margin-right: 0;
   }
 }
+/* Claude link on the projects home */
+.home-link {
+  gap: 7px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  font: 600 13px var(--font-ui);
+  color: var(--text-2);
+}
+.home-link:hover {
+  color: var(--text);
+}
+.home-link.s-online .cl-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(179, 214, 154, 0.18);
+}
+.home-link.s-connecting .cl-dot {
+  background: var(--warn);
+  animation: cl-blink 1.2s ease-in-out infinite;
+}
+.home-link.s-error .cl-dot,
+.home-link.s-elsewhere .cl-dot {
+  background: var(--danger);
+}
+@media (max-width: 520px) {
+  .home-link span {
+    display: none;
+  }
+}

@@ -1,10 +1,10 @@
 import { create } from "zustand";
-import { getBoard } from "./core/boards";
+import { BOARDS, getBoard } from "./core/boards";
 import { BOARD_ID, buildTopology, instBounds, isAirWire, isBoard, isHost } from "./core/circuit";
 import { defaultScenarioState } from "./core/env";
 import { customSensorToPart, getPart, registerPart } from "./core/parts";
 import { engine, type SerialLine, type SimSnapshot } from "./core/sim";
-import { BOARD_ORIGIN, instantiateTemplate, templateFor, templateSupports } from "./core/templates";
+import { BOARD_ORIGIN, TEMPLATES, instantiateTemplate, templateFor, templateSupports } from "./core/templates";
 import type { CaseParams, CustomSensorDef, Lang, MqttConfig, PartInstance, Project, ScenarioState, Wire } from "./core/types";
 import { labelPrefix, newId, nextLabel, routeWire, snap, WIRE_COLORS } from "./core/wiring";
 import { planMount } from "./core/mount";
@@ -514,6 +514,24 @@ engine.onSerial((lines) => {
   const p = useStudio.getState().project;
   engine.setCircuit(p.boardId, p.parts, p.wires);
   engine.setEnvironment(p.scenario, p.envOverrides);
+}
+
+/**
+ * Deep link: "#/new?template=pendulum-pid&name=My%20rig" (board optional — the template's first board
+ * by default) creates that project in this browser and opens it. The hash is replaced first, so a
+ * reload or the back button never creates it twice.
+ */
+let deepLinkDone = false;
+export function handleDeepLink() {
+  if (deepLinkDone || typeof location === "undefined" || !location.hash.startsWith("#/new")) return;
+  deepLinkDone = true;
+  const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  history.replaceState(null, "", "#/");
+  const tpl = TEMPLATES.find((t) => t.id === q.get("template"));
+  const boardParam = q.get("board");
+  const board = boardParam && BOARDS.some((b) => b.id === boardParam) ? boardParam : tpl?.boards?.[0] ?? "esp32-devkit-v1";
+  const name = (q.get("name") ?? "").trim().slice(0, 80) || tpl?.name || "Untitled project";
+  useStudio.getState().createProject({ name, boardId: board, template: tpl && templateSupports(tpl, board) ? tpl.id : undefined });
 }
 
 // back / forward buttons move between the projects home and the editor

@@ -1,7 +1,7 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { installRipples, installTilt } from "./lib/fx";
-import { useStudio } from "./store";
+import { handleDeepLink, useStudio } from "./store";
 import { initClaudeLink } from "./lib/claudeLink";
 import { Editor } from "./ui/App";
 import { ProjectsHome } from "./ui/Home";
@@ -21,7 +21,9 @@ function Root() {
   }, [theme]);
   const screen = useStudio((s) => s.screen);
   useEffect(() => {
-    if (user) initClaudeLink();
+    if (!user) return;
+    initClaudeLink();
+    handleDeepLink();
   }, [user]);
   if (me === undefined) return <div className="boot" aria-busy="true" />;
   if (!user) return <Landing me={me} onLocal={startLocal} />;
