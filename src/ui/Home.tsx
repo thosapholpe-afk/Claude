@@ -1,6 +1,6 @@
 /**
  * Projects home — the first screen after entering the studio.
- * Projects are playing cards in two decks, microcontroller (green) and PLC (gold);
+ * Projects are playing cards in two decks, microcontroller (blue) and PLC (gold);
  * the chosen deck fans out across the whole screen. "New project" asks for a name first.
  */
 import { ChevronLeft, ChevronRight, Copy, Cpu, Factory, LogOut, Moon, Pencil, Plus, Sun, Trash2 } from "lucide-react";
@@ -9,7 +9,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { BOARDS, getBoard } from "../core/boards";
 import { endpointPos, footprintOf, instBounds, isBoard } from "../core/circuit";
 import { getPart } from "../core/parts";
-import { boardPrice, bomOf, usd } from "../core/prices";
+import { boardPrice, usd } from "../core/prices";
 import { TEMPLATES, templateSupports } from "../core/templates";
 import type { Project } from "../core/types";
 import { newId } from "../core/wiring";
@@ -121,6 +121,8 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
   useEffect(() => setActive((a) => Math.min(a, n - 1)), [n]);
   const cur = projects[active];
   const Suit = deck === "plc" ? Factory : Cpu;
+  // keep the visible fan centred: shift it by half the difference between the cards on each side
+  const shift = ((Math.min(n - 1 - active, 3) - Math.min(active, 3)) * spread) / 2;
   return (
     <div className={`deck-stage deck-${deck}`}>
       <div
@@ -149,9 +151,9 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
         {[...projects, null].map((p, i) => {
           const d = i - active;
           const ad = Math.abs(d);
-          if (ad > 5) return null;
+          if (ad > 4) return null;
           const key = p ? p.id : "new";
-          const anim = { x: d * spread, y: ad * 10, rotate: d * 6, scale: 1 - Math.min(ad, 4) * 0.055, opacity: ad > 4 ? 0 : 1 };
+          const anim = { x: d * spread - shift, y: ad * 8, rotate: d * 4, scale: 1 - Math.min(ad, 4) * 0.05, opacity: ad > 3 ? 0 : 1 };
           if (!p)
             return (
               <motion.button
@@ -165,9 +167,11 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
                 aria-label={deck === "plc" ? "New PLC project" : "New microcontroller project"}
                 tabIndex={d === 0 ? 0 : -1}
               >
-                <Plus size={42} strokeWidth={2.2} />
+                <span className="nc-plus">
+                  <Plus size={26} strokeWidth={2.2} />
+                </span>
                 <b>New {deck === "plc" ? "PLC" : "MCU"} project</b>
-                <small>Name it, pick a {deck === "plc" ? "PLC" : "board"}, start building</small>
+                <small>Name it, pick a {deck === "plc" ? "PLC" : "board"} and start building</small>
               </motion.button>
             );
           const board = getBoard(p.boardId);
@@ -189,13 +193,9 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
               aria-label={d === 0 ? `Open ${p.name}` : `Show ${p.name}`}
               tabIndex={d === 0 ? 0 : -1}
             >
-              <span className="pc-corner tl">
+              <span className="pc-head">
                 <b>{no}</b>
-                <Suit size={13} />
-              </span>
-              <span className="pc-corner br">
-                <b>{no}</b>
-                <Suit size={13} />
+                <Suit size={15} />
               </span>
               <div className="pc-face">
                 <div className="pc-art">
@@ -203,7 +203,8 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
                 </div>
                 <strong>{p.name}</strong>
                 <em>
-                  {board.short} · {parts} part{parts === 1 ? "" : "s"} · {ago(p.updatedAt)}
+                  {board.short} · {parts} part{parts === 1 ? "" : "s"}
+                  <span>{ago(p.updatedAt)}</span>
                 </em>
               </div>
             </motion.button>
@@ -220,6 +221,7 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
               className="dn-rename"
               defaultValue={cur.name}
               autoFocus
+              aria-label="Project name"
               onBlur={(e) => {
                 const v = e.currentTarget.value.trim();
                 if (v && v !== cur.name) {
@@ -231,20 +233,13 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
               }}
               onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
             />
-          ) : (
-            <b>{cur ? cur.name : `New ${deck === "plc" ? "PLC" : "MCU"} project`}</b>
-          )}
-          <small>
-            {String(active + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}
-            {cur ? ` · ≈ ${usd(bomOf(cur).total)} to build` : ""}
-          </small>
-          {cur && (
+          ) : cur ? (
             <span className="dn-actions">
               <button className="dn-open" onClick={() => onOpen(cur.id)}>
                 Open
               </button>
               <button onClick={() => setRenaming(true)} aria-label="Rename" title="Rename">
-                <Pencil size={14} />
+                <Pencil size={15} />
               </button>
               <button
                 onClick={() => {
@@ -254,7 +249,7 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
                 aria-label="Duplicate"
                 title="Duplicate"
               >
-                <Copy size={14} />
+                <Copy size={15} />
               </button>
               {cur.id !== current &&
                 (confirm ? (
@@ -270,11 +265,20 @@ function Deck({ deck, projects, onOpen, onNew, refresh }: { deck: DeckId; projec
                   </button>
                 ) : (
                   <button onClick={() => setConfirm(true)} aria-label="Delete" title="Delete">
-                    <Trash2 size={14} />
+                    <Trash2 size={15} />
                   </button>
                 ))}
             </span>
+          ) : (
+            <span className="dn-actions">
+              <button className="dn-open" onClick={onNew}>
+                <Plus size={15} /> New project
+              </button>
+            </span>
           )}
+          <small>
+            {active + 1} / {n}
+          </small>
         </div>
         <button onClick={() => go(1)} disabled={active === n - 1} aria-label="Next card">
           <ChevronRight size={18} />
@@ -440,8 +444,8 @@ export function ProjectsHome() {
       </header>
       <div className="home-head">
         <div className="hh-copy">
-          <p className="kicker">{projects.length ? "Your decks" : "Welcome"}</p>
-          <h1>{first ? `Hi ${first}, pick a deck.` : "Pick a deck."}</h1>
+          <p className="hh-hi">{first ? `Hi ${first}` : "Welcome"}</p>
+          <h1>Your projects</h1>
           <div className="deck-switch" role="tablist" aria-label="Decks">
             {(
               [
@@ -450,11 +454,6 @@ export function ProjectsHome() {
               ] as const
             ).map(([id, label, Icon]) => (
               <button key={id} role="tab" aria-selected={deck === id} className={`ds-${id} ${deck === id ? "on" : ""}`} onClick={() => setDeck(id)}>
-                <span className="ds-pile" aria-hidden>
-                  <i />
-                  <i />
-                  <i />
-                </span>
                 <Icon size={15} />
                 <b>{label}</b>
                 <small>{decks[id].length}</small>
