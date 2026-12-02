@@ -1,5 +1,6 @@
 import type { BoardDef, Cap, CustomSensorDef, EnvKey, PartCategory, PartInstance, PartPin, PinRole, PropSpec } from "./types";
 import { type EnvState, vibAccel, vnoise } from "./env";
+import { BAND_Y0, BAND_Y1, BELT_LEN, BELT_X0, BELT_X1, BOX, BOX_W, beltSpot, boxAt, boxesOf, drawnBox, nextKind, SCALE } from "./conveyor";
 import { emgCarrier, gaitParams, gaitPose, MUSCLE_NAME, muscleActivation, segmentAngle, type Muscle, type Segment } from "./gait";
 
 /** Live visual / measured state a part exposes after each solve. */
@@ -30,6 +31,10 @@ export interface PartLive {
   pose?: number[];
   /** Walking leg: quadriceps, hamstrings, tibialis anterior, calf activation (0..1 of MVC). */
   levels?: number[];
+  /** Conveyor: boxes as flat [u, side, metal 1/0, state] quadruples. */
+  items?: number[];
+  /** Conveyor: positions of pushers along the belt (canvas mm). */
+  marks?: number[];
 }
 
 /** Context handed to a part while the solver builds the conductance matrix. */
@@ -52,6 +57,18 @@ export interface StampCtx {
   board: BoardDef;
   /** The first part of a type anywhere on the canvas, wired or not (e.g. the walking leg a sensor is strapped to). */
   find(type: string): { id: string; props: PartInstance["props"] } | undefined;
+  /** Where this part sits on the canvas (mm, top-left of the unrotated footprint). */
+  place: Placement;
+  /** Every part of these types on the canvas with its placement and live memory (machines that touch each other). */
+  all(types: string[]): (Placement & { id: string; type: string; props: PartInstance["props"]; mem: Record<string, number>; input: Record<string, number | boolean> })[];
+}
+
+export interface Placement {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
 }
 
 export interface PostCtx extends StampCtx {
@@ -1591,6 +1608,218 @@ export const PARTS: PartDef[] = [
         leds: [!!c.mem.limL, !!c.mem.limR],
         text: [`x ${x.toFixed(0)} mm`, `θ ${deg.toFixed(1)}°`],
         warn: !drv ? "Motor coils not wired to a stepper driver" : !bOk ? "Coil B not connected — the motor only twitches" : hit ? "The cart hit the end of the rail" : undefined,
+      };
+    },
+  },
+  // ------------------------------------------------------------------ material handling
+  {
+    type: "conveyor",
+    name: "Belt conveyor 1.1 m (24 V DC motor)",
+    category: "control",
+    description:
+      "Flat-belt conveyor driven by a 24 V DC gear motor (M+ / M−, ≈0.3 A, so a PLC output can run it directly; reverse the polarity to run backwards). Click it to load a box at the left end, or set auto-feed. Boxes are metal or plastic. Sensors placed beside the belt see the boxes passing them; an air cylinder mounted across the belt (rotated 90° above it, or 270° below) pushes boxes off; a bin at the right end catches them.",
+    w: 254,
+    h: 50.8,
+    h3: 40,
+    pins: [pin("M+", "M+", 5.08, 48.26, "passive"), pin("M-", "M−", 10.16, 48.26, "passive")],
+    props: [
+      { key: "speed", label: "Belt speed", type: "range", default: 200, min: 40, max: 500, step: 10, unit: "mm/s", live: true },
+      { key: "feed", label: "Auto-feed a box every", type: "number", default: 0, min: 0, max: 60, step: 0.5, unit: "s (0 = click to load)" },
+      {
+        key: "mix",
+        label: "Boxes",
+        type: "select",
+        default: "mixed",
+        options: [
+          { value: "mixed", label: "Mixed metal and plastic" },
+          { value: "metal", label: "Metal only" },
+          { value: "plastic", label: "Plastic only" },
+        ],
+      },
+    ],
+    pressable: true,
+    keywords: ["conveyor", "belt", "sorting", "station", "สายพาน", "สายพานลำเลียง", "คัดแยก", "กล่อง"],
+    stamp: (c) => c.R(c.n("M+"), c.n("M-"), 80),
+    post: (c) => {
+      const boxes = boxesOf(c.mem);
+      const V = c.v(c.n("M+")) - c.v(c.n("M-"));
+      const vmax = Number(c.input.speed ?? c.props.speed ?? 200) / SCALE;
+      const drive = Math.abs(V) > 10 ? clamp(V / 24, -1.1, 1.1) : 0;
+      const v = drive * vmax;
+      const dt = Math.max(0, c.dt);
+      c.mem.belt = ((c.mem.belt ?? 0) + v * dt) % 1200;
+      // loading: a click drops a box at the left end, or the auto-feeder does
+      const pressed = !!c.input.pressed;
+      if (pressed && !c.mem.prevP) c.mem.pending = Math.min(3, (c.mem.pending ?? 0) + 1);
+      c.mem.prevP = pressed ? 1 : 0;
+      const feed = Number(c.props.feed ?? 0);
+      if (feed > 0) {
+        if (c.mem.lastFeed === undefined) c.mem.lastFeed = c.t - feed + 0.5;
+        if (c.t - c.mem.lastFeed >= feed) {
+          c.mem.lastFeed = c.t;
+          c.mem.pending = Math.min(3, (c.mem.pending ?? 0) + 1);
+        }
+      }
+      if ((c.mem.pending ?? 0) > 0 && !boxes.some((b) => b.state === 0 && b.u < BOX + 1.5)) {
+        c.mem.nid = (c.mem.nid ?? 0) + 1;
+        boxes.push({ id: c.mem.nid, u: BOX / 2 + 0.5, kind: nextKind(String(c.props.mix ?? "mixed"), c.mem.loaded ?? 0), state: 0, side: 0, dir: 1, t0: c.t });
+        c.mem.loaded = (c.mem.loaded ?? 0) + 1;
+        c.mem.pending = (c.mem.pending ?? 1) - 1;
+      }
+      // pushers: air cylinders mounted across the belt with the rod pointing at it
+      const bandMid = c.place.y + (BAND_Y0 + BAND_Y1) / 2;
+      const pushers = c
+        .all(["cylinder"])
+        .map((cy) => {
+          if (c.place.rot !== 0 || (cy.rot !== 90 && cy.rot !== 270)) return null;
+          const d = drawnBox(cy);
+          const u = d.cx - (c.place.x + BELT_X0);
+          if (u < 0 || u > BELT_LEN || Math.abs(d.cy - bandMid) > 80) return null;
+          if ((cy.rot === 90) !== d.cy < bandMid) return null;
+          return { u, ext: (cy.mem.pos ?? 0) / Number(cy.props.stroke ?? 100), dir: cy.rot === 90 ? 1 : -1 };
+        })
+        .filter((p): p is { u: number; ext: number; dir: number } => !!p);
+      // a bin just past the right end catches the boxes
+      const endX = c.place.x + BELT_X1;
+      const bin = c.all(["bin"]).find((b) => {
+        const d = drawnBox(b);
+        return d.x0 > endX - 12 && d.x0 < endX + 40 && bandMid > d.y0 - 12 && bandMid < d.y1 + 12;
+      });
+      const binFull = !!bin && (bin.mem.count ?? 0) >= Number(bin.props.capacity ?? 6);
+      // move the boxes on the belt: they queue behind each other and wait at the end while the bin is full
+      const onBelt = boxes.filter((b) => b.state === 0).sort((a, b) => (v >= 0 ? b.u - a.u : a.u - b.u));
+      onBelt.forEach((b, i) => {
+        if (v >= 0) {
+          const lim = i === 0 ? (binFull ? BELT_LEN - BOX / 2 - 0.5 : Infinity) : onBelt[i - 1].u - BOX - 0.5;
+          b.u = Math.min(b.u + v * dt, Math.max(b.u, lim));
+        } else {
+          const lim = i === 0 ? BOX / 2 : onBelt[i - 1].u + BOX + 0.5;
+          b.u = Math.max(b.u + v * dt, Math.min(b.u, lim));
+        }
+        for (const p of pushers) {
+          if (p.ext > 0.5 && Math.abs(b.u - p.u) < BOX / 2 + 1.5) {
+            b.state = 1;
+            b.dir = p.dir;
+            b.t0 = c.t;
+          }
+        }
+        if (b.state === 0 && b.u > BELT_LEN - BOX / 2 + 1) {
+          b.state = 2;
+          b.t0 = c.t;
+        }
+      });
+      // pushed boxes slide off sideways, dropped ones fall into the bin
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i];
+        if (b.state === 1) {
+          b.side += 80 * dt;
+          if (b.side > BOX_W + 14) {
+            boxes.splice(i, 1);
+            c.mem.rejects = (c.mem.rejects ?? 0) + 1;
+          }
+        } else if (b.state === 2) {
+          b.u += Math.max(v, 25) * dt;
+          if (c.t - b.t0 > 0.35) {
+            boxes.splice(i, 1);
+            c.mem.delivered = (c.mem.delivered ?? 0) + 1;
+            if (bin) bin.mem.count = (bin.mem.count ?? 0) + 1;
+          }
+        }
+      }
+      return {
+        on: v !== 0,
+        speed: Math.round(v * SCALE),
+        pos: c.mem.belt,
+        items: boxes.flatMap((b) => [b.u, b.side * b.dir, b.kind === "metal" ? 1 : 0, b.state]),
+        marks: pushers.map((p) => p.u),
+        reading: Math.abs(Math.round(v * SCALE)),
+        readingUnit: "mm/s",
+        text: [`in ${c.mem.loaded ?? 0}`, `sorted ${c.mem.rejects ?? 0}`, `out ${c.mem.delivered ?? 0}`],
+        warn: binFull ? "The end bin is full — click the bin to empty it" : V < -10 ? "Belt running in reverse" : Math.abs(V) > 0.5 && Math.abs(V) <= 10 ? "Motor voltage too low to move the belt" : undefined,
+      };
+    },
+  },
+  {
+    type: "prox-sensor",
+    name: "Proximity / photo sensor (PNP, 24 V)",
+    category: "control",
+    description:
+      "3-wire PNP sensor: BN to +24 V, BU to 0 V, BK switches +24 V to a PLC input while it detects. Photoelectric diffuse and capacitive see every box, inductive sees metal only. Place it beside a conveyor belt (above or below the belt, within ~35 mm); it looks straight across at that spot. Click and hold it to trigger it by hand.",
+    w: 12.7,
+    h: 33.02,
+    h3: 30,
+    pins: [pin("BN", "BN +24V", 3.81, 1.27, "vcc"), pin("BU", "BU 0V", 6.35, 1.27, "gnd"), pin("BK", "BK out", 8.89, 1.27, "digital-out")],
+    props: [
+      {
+        key: "kind",
+        label: "Type",
+        type: "select",
+        default: "photo",
+        options: [
+          { value: "photo", label: "Photoelectric, diffuse (any box)" },
+          { value: "inductive", label: "Inductive M12 (metal only)" },
+          { value: "capacitive", label: "Capacitive M18 (any box)" },
+        ],
+      },
+      { key: "legend", label: "Legend", type: "text", default: "" },
+    ],
+    pressable: true,
+    keywords: ["proximity", "proximity sensor", "inductive", "capacitive", "photoelectric", "photo sensor", "pnp", "เซนเซอร์", "พร็อกซิมิตี้", "เซนเซอร์แสง"],
+    stamp: (c) => {
+      c.R(c.n("BN"), c.n("BU"), 2_400);
+      const vs = c.supply("BN", "BU");
+      const kind = String(c.props.kind ?? "photo");
+      let det = !!c.input.pressed;
+      const conv = c.all(["conveyor"])[0];
+      if (!det && conv) {
+        const u = beltSpot(c.place, conv);
+        if (u !== null) det = boxAt(boxesOf(conv.mem), u, (k) => kind !== "inductive" || k === "metal");
+      }
+      c.mem.det = det ? 1 : 0;
+      c.mem.near = conv && beltSpot(c.place, conv) !== null ? 1 : 0;
+      if (vs > 10 && det) c.V(c.n("BK"), c.n("BU"), vs - 1.2, 30);
+    },
+    post: (c) => {
+      const vs = c.supply("BN", "BU");
+      const powered = vs > 10;
+      const det = powered && !!c.mem.det;
+      const kind = String(c.props.kind ?? "photo");
+      return {
+        powered,
+        on: det,
+        indicator: det,
+        reading: det ? 1 : 0,
+        text: [kind === "inductive" ? "IND" : kind === "capacitive" ? "CAP" : "PE", String(c.props.legend ?? "")],
+        warn: !powered && vs > 0.5 ? "Sensor needs 10–30 V between BN and BU" : c.all(["conveyor"]).length && !c.mem.near ? "Not beside the belt — move it next to the conveyor (above or below the belt)" : undefined,
+      };
+    },
+  },
+  {
+    type: "bin",
+    name: "Parts bin (end of line)",
+    category: "control",
+    description: "Tote that catches boxes falling off the right end of a conveyor when placed just past it. When it is full the next box waits on the belt. Click it to empty it.",
+    w: 30.48,
+    h: 30.48,
+    h3: 26,
+    pins: [],
+    props: [{ key: "capacity", label: "Holds", type: "number", default: 6, min: 1, max: 40, step: 1, unit: "boxes" }],
+    pressable: true,
+    keywords: ["bin", "tote", "box", "unload", "ถัง", "ตะกร้า", "กล่องรับ"],
+    post: (c) => {
+      const pressed = !!c.input.pressed;
+      if (pressed && !c.mem.prevP) c.mem.count = 0;
+      c.mem.prevP = pressed ? 1 : 0;
+      const cap = Number(c.props.capacity ?? 6);
+      const n = c.mem.count ?? 0;
+      return {
+        on: n > 0,
+        indicator: n >= cap,
+        reading: n,
+        readingUnit: "boxes",
+        levels: [n, cap],
+        text: [`${n}/${cap}`],
+        warn: n >= cap ? "Bin full — click it to empty" : undefined,
       };
     },
   },

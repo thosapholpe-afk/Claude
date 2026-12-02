@@ -368,8 +368,25 @@ export class CircuitSolver {
         const other = this.curParts.find((x) => x.type === type);
         return other ? { id: other.id, props: other.props } : undefined;
       },
+      place: placeOf(inst),
+      all: (types) =>
+        this.curParts
+          .filter((p) => types.includes(p.type))
+          .map((p) => {
+            let m = mems.get(p.id);
+            if (!m) {
+              m = {};
+              mems.set(p.id, m);
+            }
+            return { ...placeOf(p), id: p.id, type: p.type, props: p.props, mem: m, input: inputs.get(p.id) ?? {} };
+          }),
     };
   }
+}
+
+function placeOf(p: PartInstance) {
+  const def = getPart(p.type);
+  return { x: p.x, y: p.y, w: def?.w ?? 0, h: def?.h ?? 0, rot: p.rot ?? 0 };
 }
 
 /** Dense Gaussian elimination with partial pivoting. */

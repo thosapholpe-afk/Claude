@@ -1335,6 +1335,138 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
         </g>
       );
     }
+    case "conveyor": {
+      const it = L.items ?? [];
+      const off = (((L.pos ?? 0) % 9) + 9) % 9;
+      const running = !!L.on;
+      const X0 = 18;
+      const X1 = 236;
+      const cleats: number[] = [];
+      for (let x = X0 - 6 + off; x < X1 + 6; x += 9) cleats.push(x);
+      const boxes: ReactNode[] = [];
+      for (let i = 0; i < it.length; i += 4) {
+        const [u, side, metal, state] = [it[i], it[i + 1], it[i + 2], it[i + 3]];
+        const x = X0 + u - 8;
+        const y = 25 - 6.5 + side;
+        const fade = state === 2 ? Math.max(0, 1 - (u - 210) / 14) : state === 1 ? Math.max(0, 1 - Math.max(0, Math.abs(side) - 14) / 14) : 1;
+        boxes.push(
+          <g key={i} opacity={fade}>
+            <rect x={x + 0.6} y={y + 0.8} width={16} height={13} rx={1} fill="#000" opacity={0.35} />
+            <rect x={x} y={y} width={16} height={13} rx={1} fill={metal ? "url(#tc-metal)" : "#e8742b"} stroke={metal ? "#6f7880" : "#9a4512"} strokeWidth={0.35} />
+            <rect x={x + 1.6} y={y + 1.6} width={12.8} height={9.8} rx={0.6} fill="none" stroke={metal ? "rgba(0,0,0,.18)" : "rgba(255,255,255,.25)"} strokeWidth={0.3} />
+            <text x={x + 8} y={y + 8.2} fontSize={3} textAnchor="middle" fill={metal ? "#3b4249" : "#fff3e8"} fontFamily="Chakra Petch" fontWeight={700}>
+              {metal ? "Fe" : "PP"}
+            </text>
+          </g>,
+        );
+      }
+      return (
+        <g>
+          <rect x={1} y={9} width={254} height={34} rx={2} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect x={0} y={8} width={254} height={34} rx={2} fill="#2c3440" stroke="#151a21" strokeWidth={0.4} />
+          {/* belt between the rollers, cleat lines move with the belt */}
+          <rect x={X0 - 6} y={16} width={X1 - X0 + 12} height={18} fill="#1b1d20" />
+          <g stroke="#30343a" strokeWidth={0.9}>
+            {cleats.map((x) => (
+              <line key={x.toFixed(2)} x1={x} y1={16.6} x2={x} y2={33.4} />
+            ))}
+          </g>
+          <rect x={X0 - 10} y={14.6} width={5.4} height={20.8} rx={2.7} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          <rect x={X1 + 4.6} y={14.6} width={5.4} height={20.8} rx={2.7} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          {/* side rails */}
+          <rect x={3} y={10.2} width={248} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          <rect x={3} y={34.4} width={248} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          {/* reject chutes where a pusher stands across the belt */}
+          {(L.marks ?? []).map((u) => (
+            <g key={u.toFixed(1)}>
+              <rect x={X0 + u - 10} y={34.2} width={20} height={15.6} rx={1} fill="#3a4250" stroke="#1d232c" strokeWidth={0.3} />
+              <path d={`M${X0 + u - 7} 38 l7 9 l7 -9`} fill="none" stroke="#f5c542" strokeWidth={0.6} />
+              <text x={X0 + u} y={49} fontSize={1.6} textAnchor="middle" fill="#f5c542" fontFamily="Chakra Petch" fontWeight={700}>
+                REJECT
+              </text>
+            </g>
+          ))}
+          {/* drive: 24 V gear motor at the left roller */}
+          <rect x={1} y={39} width={15} height={11.4} rx={1.2} fill="#1f5fa8" stroke="#123d70" strokeWidth={0.3} />
+          <circle cx={13} cy={42} r={1.1} fill={running ? "#2bd96b" : "#20402c"} />
+          {boxes}
+          <text x={3} y={5.6} fontSize={2.6} fill="var(--text)" fontFamily="Chakra Petch" fontWeight={700}>
+            {inst.label} · belt conveyor 1.1 m
+          </text>
+          <text x={251} y={5.6} fontSize={2.3} textAnchor="end" fill={running ? "#2bd96b" : "var(--text-2)"} fontFamily="IBM Plex Mono" fontWeight={600}>
+            {running ? `RUN ${Math.abs(L.speed ?? 0)} mm/s${(L.speed ?? 0) < 0 ? " ◀" : " ▶"}` : "STOPPED"}
+          </text>
+          <text x={251} y={47.6} fontSize={2} textAnchor="end" fill="var(--text-2)" fontFamily="IBM Plex Mono">
+            {(L.text ?? []).join(" · ")}
+          </text>
+          {!it.length && (
+            <text x={X0 + 2} y={26.2} fontSize={2.2} fill="#8a95ab" fontFamily="Chakra Petch">
+              ← click the belt to load a box
+            </text>
+          )}
+          <Ports def={def} dark />
+        </g>
+      );
+    }
+    case "prox-sensor": {
+      const kind = String(inst.props.kind ?? "photo");
+      const face = kind === "inductive" ? "#f2a33a" : kind === "capacitive" ? "#3d8bff" : "#2a2d33";
+      const on = !!L.indicator;
+      const legend = String(inst.props.legend ?? "");
+      return (
+        <g>
+          {/* detection: a beam for photo sensors, a glow for proximity ones */}
+          {on && (kind === "photo" ? <path d="M4.6 32.4 L1.2 47 H11.5 L8.1 32.4 Z" fill="#ff3b30" opacity={0.28} /> : <ellipse cx={6.35} cy={34.6} rx={6} ry={3.4} fill={face} opacity={0.35} />)}
+          <rect x={2.2} y={2.6} width={8.3} height={6} rx={1} fill="#2b2f35" stroke="#15181c" strokeWidth={0.3} />
+          <IndicatorLed x={4.2} y={5.4} on={!!L.powered} color="#2bd96b" />
+          <IndicatorLed x={8.5} y={5.4} on={on} color="#ffcf33" />
+          <rect x={3.1} y={8.6} width={6.5} height={20} fill="url(#tc-metal)" stroke="#7d8790" strokeWidth={0.25} />
+          <g stroke="rgba(0,0,0,.22)" strokeWidth={0.25}>
+            {Array.from({ length: 12 }, (_, i) => (
+              <line key={i} x1={3.1} y1={9.6 + i * 1.6} x2={9.6} y2={10.2 + i * 1.6} />
+            ))}
+          </g>
+          <rect x={2} y={11} width={8.7} height={2.6} rx={0.4} fill="#9aa3ab" stroke="#5b636b" strokeWidth={0.2} />
+          <rect x={2} y={23.6} width={8.7} height={2.6} rx={0.4} fill="#9aa3ab" stroke="#5b636b" strokeWidth={0.2} />
+          <rect x={3.1} y={28.6} width={6.5} height={3.6} rx={0.6} fill={face} stroke="#15181c" strokeWidth={0.25} />
+          {kind === "photo" && (
+            <>
+              <circle cx={5} cy={30.4} r={0.9} fill="#c2242a" />
+              <circle cx={7.7} cy={30.4} r={0.9} fill="#3b4048" />
+            </>
+          )}
+          <text x={11.2} y={10} fontSize={1.5} fill="var(--text-2)" fontFamily="Chakra Petch" fontWeight={700} transform="rotate(90 11.2 10)">
+            {(kind === "inductive" ? "IND" : kind === "capacitive" ? "CAP" : "PE") + (legend ? ` · ${legend}` : "")}
+          </text>
+          {def.pins.map((pp, i) => (
+            <circle key={pp.id} cx={pp.x} cy={pp.y} r={0.95} fill={["#8a5a2b", "#2f6fd6", "#1b1d20"][i]} stroke="#d9dee3" strokeWidth={0.3} />
+          ))}
+        </g>
+      );
+    }
+    case "bin": {
+      const [n = 0, cap = 6] = L.levels ?? [];
+      const full = n >= cap;
+      const shown = Math.min(n, 12);
+      return (
+        <g>
+          <rect x={0.8} y={1} width={30.48} height={30.48} rx={2.4} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect width={30.48} height={30.48} rx={2.4} fill={full ? "#8e2a31" : "#2f4b7a"} stroke={full ? "#ff5f6d" : "#1b2f52"} strokeWidth={0.5} />
+          <rect x={2.6} y={2.6} width={25.28} height={25.28} rx={1.4} fill={full ? "#5d1d23" : "#1b2f52"} />
+          {Array.from({ length: shown }, (_, i) => (
+            <rect key={i} x={3.8 + (i % 4) * 6} y={20.2 - Math.floor(i / 4) * 6.2} width={5.2} height={5.2} rx={0.6} fill={i % 3 === 1 ? "url(#tc-metal)" : "#e8742b"} opacity={0.95} />
+          ))}
+          <text x={15.24} y={7.4} fontSize={2.6} textAnchor="middle" fill="#fff" fontFamily="IBM Plex Mono" fontWeight={700}>
+            {n}/{cap}
+          </text>
+          {full && (
+            <text x={15.24} y={10.6} fontSize={1.6} textAnchor="middle" fill="#ffd2d6" fontFamily="Chakra Petch" fontWeight={700}>
+              FULL · click to empty
+            </text>
+          )}
+        </g>
+      );
+    }
     case "cylinder": {
       const pos = Math.max(0, Math.min(1, L.pos ?? 0));
       const pistonX = 7.2 + pos * 50;

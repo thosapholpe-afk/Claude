@@ -1762,6 +1762,139 @@ function StepperModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
   );
 }
 
+const steel = () => <meshStandardMaterial color="#c3cad1" metalness={0.8} roughness={0.32} />;
+
+/** Belt conveyor with its boxes; belt top at 30 mm. */
+function ConveyorModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const it = L?.items ?? [];
+  const H = 30;
+  const boxes: ReactNode[] = [];
+  for (let i = 0; i < it.length; i += 4) {
+    const [u, side, metal, state] = [it[i], it[i + 1], it[i + 2], it[i + 3]];
+    const drop = state === 2 ? Math.max(0, u - 210) * 1.6 : state === 1 ? Math.max(0, Math.abs(side) - 12) * 1.4 : 0;
+    boxes.push(
+      <mesh key={i} position={[18 + u, H + 4.5 - drop, 25 + side]} castShadow>
+        <boxGeometry args={[16, 9, 13]} />
+        <meshStandardMaterial color={metal ? "#c3cad1" : "#e8742b"} metalness={metal ? 0.85 : 0.05} roughness={metal ? 0.3 : 0.65} />
+      </mesh>,
+    );
+  }
+  return (
+    <group>
+      {[10, 127, 244].flatMap((x) =>
+        [13, 37].map((z) => (
+          <mesh key={`${x}-${z}`} position={[x, (H - 3) / 2, z]} castShadow>
+            <boxGeometry args={[3, H - 3, 3]} />
+            {steel()}
+          </mesh>
+        )),
+      )}
+      <mesh position={[127, H - 1.5, 12.9]} castShadow receiveShadow>
+        <boxGeometry args={[248, 7, 5.4]} />
+        {steel()}
+      </mesh>
+      <mesh position={[127, H - 1.5, 37.1]} castShadow receiveShadow>
+        <boxGeometry args={[248, 7, 5.4]} />
+        {steel()}
+      </mesh>
+      <mesh position={[127, H - 0.4, 25]} receiveShadow>
+        <boxGeometry args={[230, 1.2, 18]} />
+        <meshStandardMaterial color="#1b1d20" roughness={0.92} />
+      </mesh>
+      {[11, 243].map((x) => (
+        <mesh key={x} position={[x, H - 2.4, 25]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[2.7, 2.7, 19, 18]} />
+          {steel()}
+        </mesh>
+      ))}
+      <mesh position={[9, H - 6, 44]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[4.4, 4.4, 12, 18]} />
+        <meshStandardMaterial color="#1f5fa8" roughness={0.45} metalness={0.3} />
+      </mesh>
+      {(L?.marks ?? []).map((u) => (
+        <mesh key={u.toFixed(1)} position={[18 + u, H - 9, 46]} rotation={[-0.5, 0, 0]}>
+          <boxGeometry args={[20, 1.2, 16]} />
+          <meshStandardMaterial color="#3a4250" roughness={0.6} />
+        </mesh>
+      ))}
+      {boxes}
+    </group>
+  );
+}
+
+/** M12 / M18 sensor on a post, looking across the belt (+z) at belt height. */
+function ProxSensorModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const kind = String(inst.props.kind ?? "photo");
+  const on = !!L?.indicator;
+  const r = kind === "inductive" ? 3 : 4.3;
+  const face = kind === "inductive" ? "#f2a33a" : kind === "capacitive" ? "#3d8bff" : "#2a2d33";
+  return (
+    <group>
+      <mesh position={[6.35, 15, 8]} castShadow>
+        <boxGeometry args={[2, 30, 2]} />
+        {steel()}
+      </mesh>
+      <mesh position={[6.35, 31, 6]} castShadow>
+        <boxGeometry args={[7, 7, 6]} />
+        <meshStandardMaterial color="#2b2f35" roughness={0.5} />
+      </mesh>
+      <mesh position={[6.35, 35, 6]}>
+        <sphereGeometry args={[1.1, 12, 10]} />
+        <meshStandardMaterial color="#ffcf33" emissive="#ffcf33" emissiveIntensity={on ? 2.6 : 0} />
+      </mesh>
+      <mesh position={[6.35, 31, 19]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[r, r, 20, 22]} />
+        {steel()}
+      </mesh>
+      <mesh position={[6.35, 31, 29.6]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[r * 0.96, r * 0.96, 1.6, 22]} />
+        <meshStandardMaterial color={face} roughness={0.4} emissive={face} emissiveIntensity={on ? 0.6 : 0} />
+      </mesh>
+      {on && kind === "photo" && (
+        <mesh position={[6.35, 31, 40]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[1.4, 0.5, 20, 12, 1, true]} />
+          <meshBasicMaterial color="#ff3b30" transparent opacity={0.35} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+/** Tote that fills up with boxes. */
+function BinModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const [n = 0, cap = 6] = L?.levels ?? [];
+  const full = n >= cap;
+  const col = full ? "#b0303b" : "#2f4b7a";
+  const W = 30.48;
+  const wall = (x: number, z: number, w: number, d: number) => (
+    <mesh position={[x, 10, z]} castShadow receiveShadow>
+      <boxGeometry args={[w, 20, d]} />
+      <meshStandardMaterial color={col} roughness={0.6} />
+    </mesh>
+  );
+  return (
+    <group>
+      <mesh position={[W / 2, 0.8, W / 2]} receiveShadow>
+        <boxGeometry args={[W, 1.6, W]} />
+        <meshStandardMaterial color={col} roughness={0.7} />
+      </mesh>
+      {wall(W / 2, 1, W, 2)}
+      {wall(W / 2, W - 1, W, 2)}
+      {wall(1, W / 2, 2, W)}
+      {wall(W - 1, W / 2, 2, W)}
+      {Array.from({ length: Math.min(n, 12) }, (_, i) => (
+        <mesh key={i} position={[6 + (i % 3) * 9, 5.5 + Math.floor(i / 6) * 8, 8 + (Math.floor(i / 3) % 2) * 13]} castShadow>
+          <boxGeometry args={[8, 7, 11]} />
+          <meshStandardMaterial color={i % 3 === 1 ? "#c3cad1" : "#e8742b"} metalness={i % 3 === 1 ? 0.8 : 0.05} roughness={0.5} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
 /** Walking leg: thigh → shank → foot chain posed from the gait model, with the three pods on it. */
 function GaitLegModel({ inst }: { inst: PartInstance }) {
   const L = useLive(inst.id);
@@ -1968,6 +2101,12 @@ export function PartModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
       return <PendulumRigModel inst={inst} />;
     case "gait-leg":
       return <GaitLegModel inst={inst} />;
+    case "conveyor":
+      return <ConveyorModel inst={inst} />;
+    case "prox-sensor":
+      return <ProxSensorModel inst={inst} />;
+    case "bin":
+      return <BinModel inst={inst} />;
     case "valve52":
     case "valve52d":
       return <ValveModel inst={inst} def={def} />;

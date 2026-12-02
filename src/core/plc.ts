@@ -501,3 +501,58 @@ export function pneumaticCycleProgram(): LadderProgram {
   };
 }
 
+
+/**
+ * Three-station sorting conveyor:
+ *  ST1 load (PE1 counts boxes in) → ST2 sort (at the pusher, PE2 sees every box and the inductive PX1
+ *  only metal ones: a metal box stops the belt and is pushed off) → ST3 unload (PE3 at the end; a box
+ *  waiting there for 2 s means the bin is full: the belt stops and the UNLOAD lamp lights until the operator
+ *  empties the bin and presses START).
+ */
+export function conveyorSortProgram(): LadderProgram {
+  return {
+    kind: "ladder",
+    symbols: {
+      X0: "START",
+      X1: "STOP (NC)",
+      X2: "E-STOP (NC)",
+      X3: "PE1 LOAD",
+      X4: "PX1 METAL",
+      X5: "PE2 AT PUSHER",
+      X6: "PUSHER HOME a0",
+      X7: "PE3 END",
+      Y0: "CONVEYOR",
+      Y1: "PUSHER YV1",
+      Y2: "RUN LAMP",
+      Y3: "STOP LAMP",
+      Y4: "SORT LAMP",
+      Y5: "UNLOAD LAMP",
+      M0: "RUN",
+      M2: "SORTING",
+      M3: "BIN FULL",
+      T0: "PUSH TIME",
+      T1: "END WAIT",
+      C0: "BOXES IN",
+      C1: "METAL SORTED",
+      C2: "BOXES OUT",
+    },
+    rungs: [
+      rung([{ cells: [NO("X0"), NO("X1"), NO("X2")], out: { t: "coil", a: "M0" } }, { cells: [NO("M0")] }], [[0, 1]], "RUN latch: START sets it; STOP and E-STOP (both wired NC, examined as NO) drop it."),
+      rung([{ cells: [NO("X5"), NO("X4"), NO("M0")], out: { t: "set", a: "M2" } }], [], "ST2: a box is at the pusher (PE2) and it is metal (PX1) — start a sorting cycle."),
+      rung([{ cells: [NO("M2")], out: { t: "ton", a: "T0", pre: 1 } }], [], "Keep the pusher out for 1 s."),
+      rung([{ cells: [NO("M2"), NO("X2"), NC("T0")], out: { t: "coil", a: "Y1" } }], [], "Pusher valve: extend while sorting (E-STOP lets the spring pull it back)."),
+      rung([{ cells: [NO("M2"), NO("T0"), NO("X6")], out: { t: "reset", a: "M2" } }], [], "Pusher back home (a0): sorting is over and the belt restarts."),
+      rung([{ cells: [NO("X7")], out: { t: "ton", a: "T1", pre: 2 } }], [], "ST3: a box has waited at the end for 2 s…"),
+      rung([{ cells: [NO("T1")], out: { t: "set", a: "M3" } }], [], "…so the bin is full: hold the line."),
+      rung([{ cells: [NO("X0")], out: { t: "reset", a: "M3" } }], [], "Operator emptied the bin and pressed START: carry on."),
+      rung([{ cells: [NO("M0"), NC("M2"), NC("M3")], out: { t: "coil", a: "Y0" } }], [], "Conveyor runs while RUN, except during a sorting cycle or while the bin is full."),
+      rung([{ cells: [NO("M0")], out: { t: "coil", a: "Y2" } }], [], "RUN lamp."),
+      rung([{ cells: [NC("M0")], out: { t: "coil", a: "Y3" } }], [], "STOP lamp."),
+      rung([{ cells: [NO("M2")], out: { t: "coil", a: "Y4" } }], [], "SORT lamp while the pusher works."),
+      rung([{ cells: [NO("M3")], out: { t: "coil", a: "Y5" } }], [], "UNLOAD lamp: empty the bin, then press START."),
+      rung([{ cells: [{ t: "rise", a: "X3" }], out: { t: "ctu", a: "C0", pre: 9999 } }], [], "Count boxes loaded (C0)."),
+      rung([{ cells: [{ t: "rise", a: "M2" }], out: { t: "ctu", a: "C1", pre: 9999 } }], [], "Count metal boxes sorted out (C1)."),
+      rung([{ cells: [{ t: "fall", a: "X7" }], out: { t: "ctu", a: "C2", pre: 9999 } }], [], "Count boxes delivered to the bin (C2)."),
+    ],
+  };
+}
