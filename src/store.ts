@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { loadPrefs, savePrefs, type Prefs } from "./lib/prefs";
 import { BOARDS, getBoard } from "./core/boards";
 import { BOARD_ID, buildTopology, instBounds, isAirWire, isBoard, isHost } from "./core/circuit";
 import { defaultScenarioState } from "./core/env";
@@ -91,6 +92,10 @@ interface State {
   dockTab: DockTab;
   dockOpen: boolean;
   theme: "dark" | "light";
+  /** Optional tools shown in the editor (Settings). */
+  prefs: Prefs;
+  setPref<K extends keyof Prefs>(k: K, v: Prefs[K]): void;
+  setPrefs(p: Prefs): void;
   sim: { running: boolean; paused: boolean; speed: number };
   snap: SimSnapshot | null;
   serial: SerialLine[];
@@ -102,7 +107,7 @@ interface State {
   mqttStatus: "offline" | "connecting" | "online" | "error";
   caseParams: CaseParams;
   wireColor: string | null;
-  modal: null | "custom-sensor" | "scan" | "drawing" | "projects" | "export" | "viewer3d" | "claude";
+  modal: null | "custom-sensor" | "scan" | "drawing" | "projects" | "export" | "viewer3d" | "claude" | "settings";
   /** Projects home or the editor (mirrored in the URL hash: #/ and #/edit). */
   screen: "home" | "editor";
   goHome(): void;
@@ -182,6 +187,16 @@ export const useStudio = create<State>((set, get) => ({
   dockTab: "code",
   dockOpen: true,
   theme: (typeof localStorage !== "undefined" && (localStorage.getItem("tconnect.theme") as "dark" | "light")) || "dark",
+  prefs: loadPrefs(),
+  setPref: (k, v) => {
+    const prefs = { ...get().prefs, [k]: v };
+    savePrefs(prefs);
+    set({ prefs });
+  },
+  setPrefs: (prefs) => {
+    savePrefs(prefs);
+    set({ prefs });
+  },
   sim: { running: false, paused: false, speed: 1 },
   snap: null,
   serial: [],

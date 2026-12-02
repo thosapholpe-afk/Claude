@@ -259,6 +259,20 @@ export function Plotter() {
   const [sel, setSel] = useState<string[]>([]);
   const [win, setWin] = useState(10);
   const [mode, setMode] = useState<"time" | "fft">("time");
+  const showFft = useStudio((s) => s.prefs.spectrum);
+  const historian = useStudio((s) => s.prefs.historian);
+  useEffect(() => {
+    if (!showFft && mode === "fft") setMode("time");
+  }, [showFft, mode]);
+  // Claude / the copilot asked for the spectrum: show it (and remember the tool)
+  useEffect(() => {
+    const on = () => {
+      useStudio.getState().setPref("spectrum", true);
+      setMode("fft");
+    };
+    window.addEventListener("tconnect:spectrum", on);
+    return () => window.removeEventListener("tconnect:spectrum", on);
+  }, []);
   const [runs, setRuns] = useState<HistorianRun[]>([]);
   const [baseline, setBaseline] = useState<HistorianRun | null>(null);
   const [table, setTable] = useState(false);
@@ -285,7 +299,7 @@ export function Plotter() {
     }
     return [...m.entries()];
   }, [chosen.map((c) => c.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const baseMap = useMemo(() => new Map((baseline?.series ?? []).map((s) => [s.label, s])), [baseline]);
+  const baseMap = useMemo(() => new Map((historian ? baseline?.series ?? [] : []).map((s) => [s.label, s])), [baseline, historian]);
 
   const toggle = (id: string) => setSel((x) => (x.includes(id) ? x.filter((y) => y !== id) : x.length >= 8 ? x : [...x, id]));
 
@@ -303,7 +317,7 @@ export function Plotter() {
   };
 
   return (
-    <div className="plotter">
+    <div className={`plotter ${historian ? "" : "no-hist"}`}>
       <aside className="sig-list">
         {!all.length && <p className="muted small">Start the simulation. Readings from sensors, pins, the environment and serial lines like <code>temp:24.5,hum:60</code> are recorded automatically.</p>}
         {GROUPS.map((g) => {
@@ -326,14 +340,16 @@ export function Plotter() {
       </aside>
       <div className="plot-main">
         <div className="pane-bar">
-          <div className="seg">
-            <button className={mode === "time" ? "on" : ""} onClick={() => setMode("time")}>
-              Time
-            </button>
-            <button className={mode === "fft" ? "on" : ""} onClick={() => setMode("fft")}>
-              Spectrum (FFT)
-            </button>
-          </div>
+          {showFft && (
+            <div className="seg">
+              <button className={mode === "time" ? "on" : ""} onClick={() => setMode("time")}>
+                Time
+              </button>
+              <button className={mode === "fft" ? "on" : ""} onClick={() => setMode("fft")}>
+                Spectrum (FFT)
+              </button>
+            </div>
+          )}
           {mode === "time" && (
             <div className="seg">
               {[5, 10, 30, 0].map((w) => (
@@ -344,12 +360,16 @@ export function Plotter() {
             </div>
           )}
           <span className="spacer" />
-          <button className="btn sm" onClick={() => setTable((x) => !x)}>
-            {table ? "Charts" : "Table"}
-          </button>
-          <button className="btn sm" onClick={save}>
-            <Save size={14} /> Save run
-          </button>
+          {historian && (
+            <>
+              <button className="btn sm" onClick={() => setTable((x) => !x)}>
+                {table ? "Charts" : "Table"}
+              </button>
+              <button className="btn sm" onClick={save}>
+                <Save size={14} /> Save run
+              </button>
+            </>
+          )}
           <button className="btn sm" onClick={() => download(`${project.name.replace(/\W+/g, "_")}.csv`, seriesToCsv(chosen.length ? chosen : all), "text/csv")}>
             <Download size={14} /> CSV
           </button>
@@ -420,6 +440,7 @@ export function Plotter() {
           </div>
         )}
       </div>
+      {historian && (
       <aside className="historian">
         <h4>
           <GitCompareArrows size={14} /> Historian
@@ -475,6 +496,7 @@ export function Plotter() {
           ))}
         </ul>
       </aside>
+      )}
     </div>
   );
 }

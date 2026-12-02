@@ -216,7 +216,7 @@ function MqttLogPane() {
 const TABS: { id: DockTab; label: string; icon: typeof Code2 }[] = [
   { id: "code", label: "Code", icon: Code2 },
   { id: "serial", label: "Serial monitor", icon: TerminalSquare },
-  { id: "plot", label: "Plotter & historian", icon: LineChart },
+  { id: "plot", label: "Plotter", icon: LineChart },
   { id: "diag", label: "Diagnostics", icon: AlertTriangle },
   { id: "mqtt", label: "MQTT log", icon: Radio },
 ];
@@ -227,6 +227,9 @@ export function Dock() {
   const set = useStudio((s) => s.set);
   const diagCount = useStudio((s) => s.snap?.diags.length ?? 0);
   const serialCount = useStudio((s) => s.serial.length);
+  const prefs = useStudio((s) => s.prefs);
+  // optional tabs (Settings) still show while they are the open one
+  const tabs = TABS.filter((tb) => (tb.id === "diag" ? prefs.diagnostics : tb.id === "mqtt" ? prefs.mqtt : true) || tb.id === tab);
   const [h, setH] = useState(320);
   const drag = useRef<{ y: number; h: number } | null>(null);
   return (
@@ -244,7 +247,7 @@ export function Dock() {
         onPointerUp={() => (drag.current = null)}
       />
       <div className="dock-tabs" role="tablist">
-        {TABS.map((tb) => (
+        {tabs.map((tb) => (
           <button
             key={tb.id}
             role="tab"

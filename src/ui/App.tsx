@@ -1,54 +1,15 @@
-import {
-  Box,
-  CircuitBoard,
-  Code2,
-  Cpu,
-  Factory,
-  MoreHorizontal,
-  PanelRight,
-  Plus,
-  SlidersHorizontal,
-  Workflow,
-  X,
-  FolderOpen,
-  LayoutTemplate,
-  LogOut,
-  Maximize,
-  Moon,
-  Orbit,
-  Pause,
-  Play,
-  Radio,
-  Redo2,
-  RotateCw,
-  Ruler,
-  Sparkles,
-  Square,
-  Sun,
-  ThermometerSun,
-  Trash2,
-  Undo2,
-  Volume2,
-  VolumeX,
-  Wrench,
-  ZoomIn,
-  ZoomOut,
-  Copy,
-  Spline,
-  Gauge,
-  Link2,
-  Check,
-  LayoutGrid,
-} from "lucide-react";
+import { Box, Check, CircuitBoard, Code2, Copy, Cpu, Factory, FolderOpen, Gauge, LayoutGrid, LayoutTemplate, Link2, LogOut, Maximize, MoreHorizontal, Orbit, PanelRight, Pause, Play, Plus, Radio, Redo2, RotateCw, Ruler, Settings2, SlidersHorizontal, Sparkles, Spline, Square, ThermometerSun, Trash2, Undo2, Workflow, Wrench, X, ZoomIn, ZoomOut } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LogoMark } from "./Logo";
 import { getBoard } from "../core/boards";
 import { bomOf, usd } from "../core/prices";
 import { runWireCommand } from "../core/wiring";
-import { fx, isMuted, setHiss, setHum, setMuted, setTone, setWhine, stopAll, stopTone } from "../lib/audio";
+import { fx, setHiss, setHum, setTone, setWhine, stopAll, stopTone } from "../lib/audio";
 import { useStudio, type LeftTab } from "../store";
 import { AIChat } from "./AIChat";
+import { SettingsModal } from "./Settings";
+import type { Prefs } from "../lib/prefs";
 import { ClaudeLinkModal, ClaudePill } from "./ClaudeLink";
 import { Canvas } from "./Canvas";
 import { Dock } from "./Dock";
@@ -74,6 +35,9 @@ const RAIL: { id: LeftTab; label: string; icon: typeof Cpu }[] = [
 
 /** Tabs that fit the phone's bottom bar; the rest live in the ⋯ menu. */
 const PHONE_RAIL = new Set<LeftTab>(["templates", "ai", "env"]);
+/** Rail tools that Settings can hide. */
+const RAIL_PREF: Partial<Record<LeftTab, keyof Prefs>> = { env: "stimuli", mqtt: "mqtt", case: "caseDesigner", drawing: "drawing" };
+const railShown = (prefs: Prefs) => (r: { id: LeftTab }) => !RAIL_PREF[r.id] || prefs[RAIL_PREF[r.id]!];
 
 function SimClock() {
   const t = useStudio((s) => s.snap?.t ?? 0);
@@ -111,6 +75,7 @@ function AppBar({ onParts, layout }: { onParts: () => void; layout: string }) {
   const plc = getBoard(project.boardId).family === "plc";
   const errs = diag.filter((d) => d.level === "error").length;
   const phone = layout === "phone";
+  const prefs = useStudio((s) => s.prefs);
   const lastFlat = useRef<"2d" | "diagram">("2d");
   if (view !== "3d") lastFlat.current = view;
   return (
@@ -155,13 +120,15 @@ function AppBar({ onParts, layout }: { onParts: () => void; layout: string }) {
           );
         })}
       </div>
-      {layout === "desktop" && <CommandBar />}
+      {layout === "desktop" && prefs.commandBar && <CommandBar />}
       <span className="spacer" />
       <ClaudePill compact={phone} />
-      <button className={`btn ghost icon-ish diag-pill ${errs ? "bad" : diag.length ? "warn" : ""}`} onClick={() => useStudio.setState({ dockTab: "diag", dockOpen: true })} title={errs ? `${errs} electrical issue(s)` : diag.length ? `${diag.length} note(s)` : "Circuit OK"}>
-        <Gauge size={15} />
-        {diag.length ? <b>{diag.length}</b> : null}
-      </button>
+      {errs > 0 && (
+        <button className="btn ghost icon-ish diag-pill bad" onClick={() => useStudio.setState({ dockTab: "diag", dockOpen: true })} title={`${errs} electrical issue(s)`}>
+          <Gauge size={15} />
+          <b>{errs}</b>
+        </button>
+      )}
       {running && (
         <div className="sim-ctl">
           <SimClock />
@@ -223,11 +190,7 @@ function StatusBar() {
   const selection = useStudio((s) => s.selection);
   const diags = useStudio((s) => s.snap?.diags ?? []);
   const t = useStudio((s) => s.snap?.t ?? 0);
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  const showCost = useStudio((s) => s.prefs.buildCost);
   const board = getBoard(project.boardId);
   const parts = project.parts.filter((p) => !p.type.startsWith("board:")).length;
   const sel = project.parts.find((p) => p.id === selection[0]);
@@ -243,14 +206,15 @@ function StatusBar() {
       <span>Parts {parts}</span>
       <span>Wires {project.wires.length}</span>
       <span>{sel ? `${sel.label} selected` : "Nothing selected"}</span>
-      <button className="sb-bom" onClick={() => useStudio.setState({ modal: "projects" })} title={bom.lines.map((l) => `${l.qty}× ${l.name} ${usd(l.each * l.qty)}`).join("\n")}>
-        Build cost ≈ {usd(bom.total)}
-      </button>
+      {showCost && (
+        <button className="sb-bom" onClick={() => useStudio.setState({ modal: "projects" })} title={bom.lines.map((l) => `${l.qty}× ${l.name} ${usd(l.each * l.qty)}`).join("\n")}>
+          Build cost ≈ {usd(bom.total)}
+        </button>
+      )}
       <span className="spacer" />
       <button className={`sb-diag ${errs ? "bad" : diags.length ? "warn" : "ok"}`} onClick={() => useStudio.setState({ dockTab: "diag", dockOpen: true })}>
         {errs ? `✕ ${errs} problem${errs > 1 ? "s" : ""}` : diags.length ? `! ${diags.length} note${diags.length > 1 ? "s" : ""}` : "✓ No problems"}
       </button>
-      <span>{now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
     </footer>
   );
 }
@@ -258,12 +222,9 @@ function StatusBar() {
 /** Everything that used to crowd the toolbar: projects, wire color, tidy, speed, sound, theme, account. */
 function MoreMenu({ phone, cmd }: { phone: boolean; cmd: boolean }) {
   const [open, setOpen] = useState(false);
-  const theme = useStudio((s) => s.theme);
   const user = useStudio((s) => s.user);
-  const speed = useStudio((s) => s.sim.speed);
-  const wireColor = useStudio((s) => s.wireColor);
+  const prefs = useStudio((s) => s.prefs);
   const st = useStudio.getState();
-  const [muted, setM] = useState(isMuted());
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -300,9 +261,9 @@ function MoreMenu({ phone, cmd }: { phone: boolean; cmd: boolean }) {
                 </span>
               </div>
             )}
-            {cmd && <CommandBar />}
+            {cmd && prefs.commandBar && <CommandBar />}
             {phone &&
-              RAIL.filter((r) => !PHONE_RAIL.has(r.id)).map((r) => (
+              RAIL.filter((r) => !PHONE_RAIL.has(r.id)).filter(railShown(prefs)).map((r) => (
                 <button
                   key={r.id}
                   className="mm-item"
@@ -329,45 +290,7 @@ function MoreMenu({ phone, cmd }: { phone: boolean; cmd: boolean }) {
             {item(<LayoutGrid size={15} />, "All projects", () => st.goHome())}
             {item(<FolderOpen size={15} />, "Import / export", () => st.set("modal", "projects"))}
             {item(<Wrench size={15} />, "Tidy all wires", () => st.tidyWires())}
-            <label className="mm-row">
-              <Spline size={15} />
-              <span>New wire color</span>
-              <select value={wireColor ?? ""} onChange={(e) => st.set("wireColor", e.target.value || null)} aria-label="Wire color">
-                <option value="">Auto</option>
-                <option value="#ef3b36">Red</option>
-                <option value="#2b2f33">Black</option>
-                <option value="#ff9f1c">Orange</option>
-                <option value="#ffd23f">Yellow</option>
-                <option value="#3ddc97">Green</option>
-                <option value="#2ec4ff">Blue</option>
-                <option value="#b388ff">Purple</option>
-                <option value="#f4f4f4">White</option>
-              </select>
-            </label>
-            <label className="mm-row">
-              <Gauge size={15} />
-              <span>Simulation speed</span>
-              <select value={speed} onChange={(e) => st.setSpeed(Number(e.target.value))} aria-label="Simulation speed">
-                {[0.25, 0.5, 1, 2, 4].map((s) => (
-                  <option key={s} value={s}>
-                    {s}×
-                  </option>
-                ))}
-              </select>
-            </label>
-            {item(muted ? <VolumeX size={15} /> : <Volume2 size={15} />, muted ? "Sound off" : "Sound on", () => {
-              setMuted(!muted);
-              setM(!muted);
-            })}
-            {item(theme === "dark" ? <Sun size={15} /> : <Moon size={15} />, theme === "dark" ? "Light theme" : "Dark theme", () => {
-              const t = theme === "dark" ? "light" : "dark";
-              st.set("theme", t);
-              try {
-                localStorage.setItem("tconnect.theme", t);
-              } catch {
-                /* ignore */
-              }
-            })}
+            {item(<Settings2 size={15} />, "Settings", () => st.set("modal", "settings"))}
             {user &&
               item(<LogOut size={15} />, "Sign out", async () => {
                 await fetch("/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -689,6 +612,16 @@ export function Editor() {
     if (layout === "phone") useStudio.setState({ dockOpen: false });
   }, [layout]);
   const narrow = layout !== "desktop";
+  const prefs = useStudio((s) => s.prefs);
+  const dockTab = useStudio((s) => s.dockTab);
+  // a hidden tool opened by Claude or a command shows itself from then on
+  useEffect(() => {
+    const k = leftTab ? RAIL_PREF[leftTab] : undefined;
+    if (k && !prefs[k]) useStudio.getState().setPref(k, true);
+  }, [leftTab]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (dockTab === "mqtt" && !prefs.mqtt) useStudio.getState().setPref("mqtt", true);
+  }, [dockTab]); // eslint-disable-line react-hooks/exhaustive-deps
   const stage = view === "3d" ? <Twin3D /> : leftTab === "case" ? <CasePreview /> : leftTab === "drawing" ? <DrawingPreview /> : <Canvas />;
   const editing = view !== "3d" && leftTab !== "case" && leftTab !== "drawing";
   const pickRail = (id: LeftTab) => set("leftTab", leftTab === id ? null : id);
@@ -697,7 +630,7 @@ export function Editor() {
       <AppBar layout={layout} onParts={() => setRightOpen((o) => !o)} />
       <div className={`workspace ${leftTab ? "" : "no-drawer"}`}>
         <nav className="rail" aria-label="Tools">
-          {RAIL.filter((r) => layout !== "phone" || PHONE_RAIL.has(r.id)).map((r) => (
+          {RAIL.filter((r) => layout !== "phone" || PHONE_RAIL.has(r.id)).filter(railShown(prefs)).map((r) => (
             <motion.button key={r.id} className={leftTab === r.id ? "on" : ""} onClick={() => pickRail(r.id)} aria-pressed={leftTab === r.id} title={r.label} whileTap={{ scale: 0.9 }}>
               {leftTab === r.id && <motion.span layoutId="rail-pill" className="rail-pill" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
               <r.icon size={19} />
@@ -779,6 +712,7 @@ export function Editor() {
       {modal === "scan" && <ScanModal />}
       {modal === "projects" && <ProjectsModal />}
       {modal === "claude" && <ClaudeLinkModal />}
+      {modal === "settings" && <SettingsModal />}
       {modal === "viewer3d" && (
         <Suspense fallback={null}>
           <Viewer3DModal />
