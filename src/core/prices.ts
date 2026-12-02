@@ -11,6 +11,12 @@ const PART_USD: Record<string, number> = {
   led: 0.1,
   mpu6050: 2.5,
   conveyor: 320,
+  "conveyor-long": 520,
+  "conveyor-short": 220,
+  "batter-dispenser": 900,
+  oven: 2500,
+  roller: 1200,
+  "robot-arm": 4500,
   "prox-sensor": 18,
   bin: 8,
   emg: 40,
@@ -81,6 +87,7 @@ const BOARD_USD: Record<string, number> = {
   "rpi-pico-w": 6,
   "rpi-4b": 55,
   "plc-fx16": 120,
+  "plc-fx32": 220,
 };
 
 export const partPrice = (type: string) => PART_USD[type] ?? (type.startsWith("custom:") ? 2 : undefined);

@@ -40,13 +40,17 @@ export interface PlcState {
 }
 
 export const ADDRESS_GROUPS: { prefix: string; n: number; label: string }[] = [
-  { prefix: "X", n: 8, label: "Inputs" },
-  { prefix: "Y", n: 8, label: "Outputs" },
+  { prefix: "X", n: 16, label: "Inputs" },
+  { prefix: "Y", n: 16, label: "Outputs" },
   { prefix: "M", n: 32, label: "Internal relays" },
   { prefix: "T", n: 16, label: "Timers" },
   { prefix: "C", n: 16, label: "Counters" },
 ];
-export const isAddress = (a: string) => /^(X[0-7]|Y[0-7]|M([0-9]|[12][0-9]|3[01])|T([0-9]|1[0-5])|C([0-9]|1[0-5]))$/.test(a);
+export const isAddress = (a: string) => /^(X1?[0-7]|Y1?[0-7]|M([0-9]|[12][0-9]|3[01])|T([0-9]|1[0-5])|C([0-9]|1[0-5]))$/.test(a);
+/** FX-style octal I/O numbering: the 9th input is X10, the 16th X17. */
+export const ioAddr = (prefix: string, i: number) => `${prefix}${i < 8 ? i : 10 + (i - 8)}`;
+/** Every address of a group, in order (inputs and outputs counted in octal). */
+export const groupAddrs = (g: { prefix: string; n: number }) => Array.from({ length: g.n }, (_, i) => (g.prefix === "X" || g.prefix === "Y" ? ioAddr(g.prefix, i) : `${g.prefix}${i}`));
 
 let uid = 0;
 export const rungId = () => `r${Date.now().toString(36)}${(uid++).toString(36)}`;
@@ -269,7 +273,7 @@ export interface RungSpec {
   branches?: [number, number][];
 }
 
-const ADDR_HELP = "X0–X7 inputs, Y0–Y7 outputs, M0–M31 relays, T0–T15 timers, C0–C15 counters";
+const ADDR_HELP = "X0–X7 (X10–X17 on the 32-point PLC) inputs, Y0–Y7 (Y10–Y17) outputs, M0–M31 relays, T0–T15 timers, C0–C15 counters";
 
 export function parseContact(tok: string): Cell {
   const s = String(tok ?? "").trim();
@@ -553,6 +557,105 @@ export function conveyorSortProgram(): LadderProgram {
       rung([{ cells: [{ t: "rise", a: "X3" }], out: { t: "ctu", a: "C0", pre: 9999 } }], [], "Count boxes loaded (C0)."),
       rung([{ cells: [{ t: "rise", a: "M2" }], out: { t: "ctu", a: "C1", pre: 9999 } }], [], "Count metal boxes sorted out (C1)."),
       rung([{ cells: [{ t: "fall", a: "X7" }], out: { t: "ctu", a: "C2", pre: 9999 } }], [], "Count boxes delivered to the bin (C2)."),
+    ],
+  };
+}
+
+/**
+ * Spring-roll line on the 32-point PLC.
+ *  Line A: dispense batter → bake into sheets (oven) → QC camera rejects torn sheets onto the reject belt →
+ *  robot R1 adds filling → roller rolls it → rolls wait at the end stop.
+ *  Robot R2 packs each roll into the carton waiting on line B; a full carton (6) moves on to shipping.
+ */
+export function springRollProgram(): LadderProgram {
+  return {
+    kind: "ladder",
+    symbols: {
+      X0: "START",
+      X1: "STOP (NC)",
+      X2: "E-STOP (NC)",
+      X3: "BATTER LOW",
+      X4: "OVEN READY",
+      X5: "QC DEFECT",
+      X6: "PUSHER HOME",
+      X7: "AT FILL",
+      X10: "R1 READY",
+      X11: "AT ROLLER",
+      X12: "ROLL READY",
+      X13: "R2 READY",
+      X14: "CARTON IN",
+      X15: "CARTON OUT",
+      Y0: "LINE A",
+      Y1: "LINE B",
+      Y2: "REJECT BELT",
+      Y3: "DISPENSE",
+      Y4: "OVEN HEAT",
+      Y5: "PUSHER",
+      Y6: "R1 START",
+      Y7: "ROLLER",
+      Y10: "R2 START",
+      Y11: "RUN LAMP",
+      Y12: "STOP LAMP",
+      Y13: "ALARM LAMP",
+      M0: "RUN",
+      M1: "LINE OK",
+      M2: "REJECTING",
+      M3: "FILLING",
+      M4: "ROLLING",
+      M5: "SHOT",
+      M6: "R1 BUSY",
+      M7: "PACKING",
+      M8: "R2 BUSY",
+      T0: "SHOT TIMER",
+      T1: "VALVE OPEN",
+      T2: "PUSH TIME",
+      T3: "ROLL TIME",
+      C0: "SHEETS",
+      C1: "IN CARTON",
+      C2: "CARTONS OUT",
+    },
+    rungs: [
+      rung([{ cells: [NO("X0"), NO("X1"), NO("X2")], out: { t: "coil", a: "M0" } }, { cells: [NO("M0")] }], [[0, 1]], "RUN latch: START sets it; STOP and E-STOP (wired NC) drop it."),
+      rung([{ cells: [NO("M0")], out: { t: "coil", a: "Y4" } }], [], "Oven heaters on while RUN (its own thermostat holds the temperature)."),
+      rung([{ cells: [NO("M0"), NO("X4")], out: { t: "coil", a: "M1" } }], [], "Line OK: running and the oven plate is hot."),
+      rung([{ cells: [NO("M1"), NC("M2"), NC("M3"), NC("M4")], out: { t: "coil", a: "Y0" } }], [], "LINE A runs unless a station is holding it (reject, fill, roll)."),
+      rung([{ cells: [NO("M0")], out: { t: "coil", a: "Y2" } }], [], "Reject belt carries torn sheets to the waste bin."),
+      // ST1 dispense: one portion every 2.5 s of belt travel
+      rung([{ cells: [NO("Y0"), NC("T0")], out: { t: "ton", a: "T0", pre: 2.5 } }], [], "ST1: 2.5 s of belt travel between portions (the timer restarts itself)."),
+      rung([{ cells: [{ t: "rise", a: "T0" }, NC("X3")], out: { t: "set", a: "M5" } }], [], "Time for a portion — unless the hopper is low."),
+      rung([{ cells: [NO("M5")], out: { t: "ton", a: "T1", pre: 0.4 } }], [], "Open the valve for 0.4 s…"),
+      rung([{ cells: [NO("M5"), NC("T1")], out: { t: "coil", a: "Y3" } }], [], "…dispense…"),
+      rung([{ cells: [NO("T1")], out: { t: "reset", a: "M5" } }], [], "…and close."),
+      // ST3 quality check: the camera sees a torn sheet in front of the pusher
+      rung([{ cells: [NO("X5"), NO("M0")], out: { t: "set", a: "M2" } }], [], "ST3: the QC camera saw a torn sheet at the pusher."),
+      rung([{ cells: [NO("M2")], out: { t: "ton", a: "T2", pre: 1 } }], [], "Push for 1 s."),
+      rung([{ cells: [NO("M2"), NO("X2"), NC("T2")], out: { t: "coil", a: "Y5" } }], [], "Pusher valve (E-STOP lets the spring retract it)."),
+      rung([{ cells: [NO("M2"), NO("T2"), NO("X6")], out: { t: "reset", a: "M2" } }], [], "Pusher home again: carry on."),
+      // ST4 filling with robot R1
+      rung([{ cells: [{ t: "rise", a: "X7" }, NO("M1")], out: { t: "set", a: "M3" } }], [], "ST4: a sheet reached the filling spot — stop and call R1."),
+      rung([{ cells: [NO("M3"), NC("M6")], out: { t: "coil", a: "Y6" } }], [], "R1 START until it reports busy."),
+      rung([{ cells: [NO("M3"), NC("X10")], out: { t: "set", a: "M6" } }], [], "R1 is busy."),
+      rung([{ cells: [NO("M6"), NO("X10")], out: { t: "reset", a: "M3" } }], [], "R1 ready again: the sheet is filled…"),
+      rung([{ cells: [NO("M6"), NO("X10")], out: { t: "reset", a: "M6" } }], [], "…and the line moves on."),
+      // ST5 rolling
+      rung([{ cells: [{ t: "rise", a: "X11" }, NO("M1")], out: { t: "set", a: "M4" } }], [], "ST5: a filled sheet is under the roller."),
+      rung([{ cells: [NO("M4")], out: { t: "ton", a: "T3", pre: 1.2 } }], [], "Roll for 1.2 s."),
+      rung([{ cells: [NO("M4"), NC("T3")], out: { t: "coil", a: "Y7" } }], [], "Roller drive."),
+      rung([{ cells: [NO("T3")], out: { t: "reset", a: "M4" } }], [], "Rolled."),
+      // ST6 packing with robot R2 into the carton on line B
+      rung([{ cells: [NO("X12"), NO("X13"), NO("X14"), NC("C1"), NC("M7"), NO("M0")], out: { t: "set", a: "M7" } }], [], "ST6: a roll is waiting, R2 is ready and the carton has room — pack it."),
+      rung([{ cells: [NO("M7"), NC("M8")], out: { t: "coil", a: "Y10" } }], [], "R2 START until it reports busy."),
+      rung([{ cells: [NO("M7"), NC("X13")], out: { t: "set", a: "M8" } }], [], "R2 is busy."),
+      rung([{ cells: [NO("M8"), NO("X13")], out: { t: "ctu", a: "C1", pre: 6 } }], [], "R2 done: one more roll in the carton (C1 counts to 6)."),
+      rung([{ cells: [NO("M8"), NO("X13")], out: { t: "reset", a: "M7" } }], [], ""),
+      rung([{ cells: [NO("M8"), NO("X13")], out: { t: "reset", a: "M8" } }], [], ""),
+      rung([{ cells: [NO("M0"), NC("X14")], out: { t: "coil", a: "Y1" } }, { cells: [null, NO("C1")] }], [[0, 1], [0, 2]], "LINE B brings the next carton, or sends the full one away."),
+      rung([{ cells: [{ t: "fall", a: "X14" }], out: { t: "rst", a: "C1" } }], [], "The full carton has left the packing spot: start counting again."),
+      rung([{ cells: [{ t: "rise", a: "X15" }], out: { t: "ctu", a: "C2", pre: 9999 } }], [], "Cartons shipped (C2)."),
+      rung([{ cells: [{ t: "rise", a: "X7" }], out: { t: "ctu", a: "C0", pre: 9999 } }], [], "Sheets reaching the filling station (C0)."),
+      rung([{ cells: [NO("M0")], out: { t: "coil", a: "Y11" } }], [], "RUN lamp."),
+      rung([{ cells: [NC("M0")], out: { t: "coil", a: "Y12" } }], [], "STOP lamp."),
+      rung([{ cells: [NO("X3")], out: { t: "coil", a: "Y13" } }, { cells: [NO("M0"), NC("X4")] }], [[0, 2]], "ALARM: batter low, or the oven is still heating."),
     ],
   };
 }

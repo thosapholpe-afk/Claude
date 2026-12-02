@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { boardLook } from "../../core/boards";
+import { ioAddr } from "../../core/plc";
 import type { BoardDef, BoardPin, Connector } from "../../core/types";
 
 function shade(hex: string, amt: number) {
@@ -249,6 +250,8 @@ function PlcFace({ board, powered, io, showLabels }: { board: BoardDef; powered:
   );
   const tops = board.pins.filter((p) => p.y < H / 2);
   const bots = board.pins.filter((p) => p.y >= H / 2);
+  const n = board.pins.filter((p) => /^X\d+$/.test(p.label)).length || 8;
+  const lx = 22 + n * 7 + 4.6;
   return (
     <g>
       <rect x={0.8} y={1.6} width={W} height={H} rx={2.4} fill="#000" opacity={0.35} filter="url(#tc-soft)" />
@@ -269,32 +272,32 @@ function PlcFace({ board, powered, io, showLabels }: { board: BoardDef; powered:
       ))}
       <rect x={6} y={22} width={W - 12} height={44} rx={1.6} fill="#ecebe7" stroke="#c9c6bf" strokeWidth={0.3} />
       <text x={10} y={31} fontSize={4.4} fill="#2b2d31" fontFamily="Chakra Petch" fontWeight={700} letterSpacing={0.3}>
-        TC-PLC 16MT
+        {board.look?.title ?? "TC-PLC 16MT"}
       </text>
       <text x={10} y={35.6} fontSize={1.9} fill="#6b6e75" fontFamily="Chakra Petch">
-        8 IN · 8 OUT (SOURCE) · 24 VDC · LADDER
+        {n} IN · {n} OUT (SOURCE) · 24 VDC · LADDER
       </text>
       <g fontFamily="IBM Plex Mono, monospace" fontSize={1.7} fill="#4b4e55">
         <text x={10} y={45.4}>IN</text>
         <text x={10} y={55.4}>OUT</text>
-        {Array.from({ length: 8 }, (_, i) => (
+        {Array.from({ length: n }, (_, i) => (
           <g key={i}>
             <text x={22 + i * 7} y={42.4} textAnchor="middle">
-              {i}
+              {i < 8 ? i : 10 + i - 8}
             </text>
-            {led(22 + i * 7, 45, !!io[`X${i}`])}
-            {led(22 + i * 7, 55, !!io[`Y${i}`], "#ffb020")}
+            {led(22 + i * 7, 45, !!io[ioAddr("X", i)])}
+            {led(22 + i * 7, 55, !!io[ioAddr("Y", i)], "#ffb020")}
           </g>
         ))}
       </g>
       <g fontFamily="Chakra Petch" fontSize={1.8} fill="#4b4e55" fontWeight={600}>
-        <text x={86} y={45.6}>POWER</text>
-        <text x={86} y={50.6}>RUN</text>
-        <text x={86} y={55.6}>ERR</text>
+        <text x={lx + 3.4} y={45.6}>POWER</text>
+        <text x={lx + 3.4} y={50.6}>RUN</text>
+        <text x={lx + 3.4} y={55.6}>ERR</text>
       </g>
-      {led(82.6, 45, powered)}
-      {led(82.6, 50, powered)}
-      {led(82.6, 55, false, "#ff3b30")}
+      {led(lx, 45, powered)}
+      {led(lx, 50, powered)}
+      {led(lx, 55, false, "#ff3b30")}
       <rect x={W - 20} y={58} width={12} height={4.6} rx={0.8} fill="#2c2e33" />
       <text x={W - 14} y={61.4} fontSize={1.7} textAnchor="middle" fill="#e9ecef" fontFamily="Chakra Petch" fontWeight={700}>
         {powered ? "RUN" : "STOP"}

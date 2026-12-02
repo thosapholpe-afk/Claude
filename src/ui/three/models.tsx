@@ -13,6 +13,7 @@ import { Board2D, headerStrips, SvgDefs } from "../render/Board2D";
 import { Part2D } from "../render/Parts2D";
 import { getPart } from "../../core/parts";
 import { boardHeaders, boardLook } from "../../core/boards";
+import { ioAddr } from "../../core/plc";
 
 // ---------------------------------------------------------------------------
 // textures
@@ -408,6 +409,7 @@ function PlcModel({ board, powered, io }: { board: BoardDef; powered: boolean; i
   const H = board.height;
   const face = useSvgTexture(`plcface:${board.id}`, W, H, () => <Board2D board={board} powered={false} ledOn={false} io={{}} />);
   const heads = useMemo(() => board.pins.map((p) => ({ x: p.x, y: PLC_H + 0.6, z: p.y })), [board]);
+  const n = board.pins.filter((p) => /^X\d+$/.test(p.label)).length || 8;
   return (
     <group>
       <RoundedBox args={[W, PLC_H, H]} radius={2.2} smoothness={3} position={[W / 2, PLC_H / 2, H / 2]} castShadow receiveShadow>
@@ -420,14 +422,14 @@ function PlcModel({ board, powered, io }: { board: BoardDef; powered: boolean; i
         </mesh>
       )}
       <Boxes items={heads} size={[4.4, 1.2, 4.4]} material={METAL} />
-      {Array.from({ length: 8 }, (_, i) => (
+      {Array.from({ length: n }, (_, i) => (
         <group key={i}>
-          <IoLed x={22 + i * 7} z={45} on={!!io[`X${i}`]} color="#3bff7a" />
-          <IoLed x={22 + i * 7} z={55} on={!!io[`Y${i}`]} color="#ffb020" />
+          <IoLed x={22 + i * 7} z={45} on={!!io[ioAddr("X", i)]} color="#3bff7a" />
+          <IoLed x={22 + i * 7} z={55} on={!!io[ioAddr("Y", i)]} color="#ffb020" />
         </group>
       ))}
-      <IoLed x={82.6} z={45} on={powered} color="#3bff7a" />
-      <IoLed x={82.6} z={50} on={powered} color="#3bff7a" />
+      <IoLed x={22 + n * 7 + 4.6} z={45} on={powered} color="#3bff7a" />
+      <IoLed x={22 + n * 7 + 4.6} z={50} on={powered} color="#3bff7a" />
     </group>
   );
 }

@@ -35,7 +35,7 @@ async function boot(props?: (p: Record<string, Record<string, number | string | 
 const boxes = (e: SimEngine) => {
   const it = e.snapshot()!.live.CONV.items ?? [];
   const out: { u: number; metal: boolean; state: number }[] = [];
-  for (let i = 0; i < it.length; i += 4) out.push({ u: it[i], metal: it[i + 2] === 1, state: it[i + 3] });
+  for (let i = 0; i < it.length; i += 5) out.push({ u: it[i], metal: it[i + 2] === 1, state: it[i + 3] });
   return out;
 };
 
@@ -73,7 +73,7 @@ describe("sorting conveyor", () => {
     expect(c0).toBeGreaterThanOrEqual(7);
     expect(c1).toBeGreaterThanOrEqual(3);
     expect(c2).toBeGreaterThanOrEqual(3);
-    expect(s.live.CONV.text?.[1]).toBe(`sorted ${c1}`);
+    expect(s.live.CONV.text?.[1]).toBe(`off ${c1}`);
 
     // the bin (holds 5) fills up: the belt stops and the UNLOAD lamp lights
     await runFor(e, 25000);

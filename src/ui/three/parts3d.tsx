@@ -1764,25 +1764,98 @@ function StepperModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
 
 const steel = () => <meshStandardMaterial color="#c3cad1" metalness={0.8} roughness={0.32} />;
 
-/** Belt conveyor with its boxes; belt top at 30 mm. */
-function ConveyorModel({ inst }: { inst: PartInstance }) {
+/** A product on a belt (kind codes from conveyor.ts), sitting on y = 0. */
+function Item3D({ kind, n = 0 }: { kind: number; n?: number }) {
+  switch (kind) {
+    case 0:
+    case 1:
+      return (
+        <mesh position={[0, 4.5, 0]} castShadow>
+          <boxGeometry args={[16, 9, 13]} />
+          <meshStandardMaterial color={kind === 1 ? "#c3cad1" : "#e8742b"} metalness={kind === 1 ? 0.85 : 0.05} roughness={kind === 1 ? 0.3 : 0.65} />
+        </mesh>
+      );
+    case 2:
+      return (
+        <mesh position={[0, 1, 0]} scale={[1, 0.35, 0.9]} castShadow>
+          <sphereGeometry args={[5.4, 18, 12]} />
+          <meshStandardMaterial color="#f3dfae" roughness={0.5} />
+        </mesh>
+      );
+    case 3:
+    case 4:
+    case 5:
+      return (
+        <group>
+          <mesh position={[0, 0.5, 0]} castShadow>
+            <boxGeometry args={[15, 1, 12.4]} />
+            <meshStandardMaterial color={kind === 4 ? "#c98a5a" : "#f6e7c1"} roughness={0.7} />
+          </mesh>
+          {kind === 5 && (
+            <mesh position={[0, 1.8, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+              <capsuleGeometry args={[1.6, 9, 4, 10]} />
+              <meshStandardMaterial color="#6b8a3a" roughness={0.8} />
+            </mesh>
+          )}
+        </group>
+      );
+    case 6:
+      return (
+        <mesh position={[0, 3.4, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <capsuleGeometry args={[3.2, 9, 6, 14]} />
+          <meshStandardMaterial color="#e0a24a" roughness={0.45} />
+        </mesh>
+      );
+    case 7:
+      return (
+        <group>
+          {[
+            [0, 4, -6.2, 16, 8, 0.8],
+            [0, 4, 6.2, 16, 8, 0.8],
+            [-7.6, 4, 0, 0.8, 8, 13],
+            [7.6, 4, 0, 0.8, 8, 13],
+            [0, 0.4, 0, 16, 0.8, 13],
+          ].map(([x, y, z, w, h, d], i) => (
+            <mesh key={i} position={[x, y, z]} castShadow>
+              <boxGeometry args={[w, h, d]} />
+              <meshStandardMaterial color="#c79a5a" roughness={0.8} />
+            </mesh>
+          ))}
+          {Array.from({ length: Math.min(n, 6) }, (_, i) => (
+            <mesh key={`r${i}`} position={[-3.4 + (i % 2) * 6.8, 2.6, -3.8 + Math.floor(i / 2) * 3.8]} rotation={[0, 0, Math.PI / 2]}>
+              <capsuleGeometry args={[1.4, 3.4, 4, 10]} />
+              <meshStandardMaterial color="#e0a24a" roughness={0.45} />
+            </mesh>
+          ))}
+        </group>
+      );
+    default:
+      return null;
+  }
+}
+
+/** Belt conveyor of any length with its items; belt top at 30 mm. */
+function ConveyorModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
   const L = useLive(inst.id);
   const it = L?.items ?? [];
   const H = 30;
-  const boxes: ReactNode[] = [];
-  for (let i = 0; i < it.length; i += 4) {
-    const [u, side, metal, state] = [it[i], it[i + 1], it[i + 2], it[i + 3]];
-    const drop = state === 2 ? Math.max(0, u - 210) * 1.6 : state === 1 ? Math.max(0, Math.abs(side) - 12) * 1.4 : 0;
-    boxes.push(
-      <mesh key={i} position={[18 + u, H + 4.5 - drop, 25 + side]} castShadow>
-        <boxGeometry args={[16, 9, 13]} />
-        <meshStandardMaterial color={metal ? "#c3cad1" : "#e8742b"} metalness={metal ? 0.85 : 0.05} roughness={metal ? 0.3 : 0.65} />
-      </mesh>,
+  const W = def.w;
+  const X1 = W - 18;
+  const items: ReactNode[] = [];
+  for (let i = 0; i < it.length; i += 5) {
+    const [u, side, kind, state, n] = [it[i], it[i + 1], it[i + 2], it[i + 3], it[i + 4]];
+    const past = state === 2 ? Math.max(0, u < 0 ? -u : u - (X1 - 18)) : 0;
+    const drop = state === 2 ? past * 1.6 : state === 1 ? Math.max(0, Math.abs(side) - 12) * 1.4 : 0;
+    items.push(
+      <group key={i} position={[18 + u, H - drop, 25 + side]}>
+        <Item3D kind={kind} n={n} />
+      </group>,
     );
   }
+  const legs = [10, W / 2, W - 10];
   return (
     <group>
-      {[10, 127, 244].flatMap((x) =>
+      {legs.flatMap((x) =>
         [13, 37].map((z) => (
           <mesh key={`${x}-${z}`} position={[x, (H - 3) / 2, z]} castShadow>
             <boxGeometry args={[3, H - 3, 3]} />
@@ -1790,19 +1863,17 @@ function ConveyorModel({ inst }: { inst: PartInstance }) {
           </mesh>
         )),
       )}
-      <mesh position={[127, H - 1.5, 12.9]} castShadow receiveShadow>
-        <boxGeometry args={[248, 7, 5.4]} />
-        {steel()}
-      </mesh>
-      <mesh position={[127, H - 1.5, 37.1]} castShadow receiveShadow>
-        <boxGeometry args={[248, 7, 5.4]} />
-        {steel()}
-      </mesh>
-      <mesh position={[127, H - 0.4, 25]} receiveShadow>
-        <boxGeometry args={[230, 1.2, 18]} />
+      {[12.9, 37.1].map((z) => (
+        <mesh key={z} position={[W / 2, H - 1.5, z]} castShadow receiveShadow>
+          <boxGeometry args={[W - 6, 7, 5.4]} />
+          {steel()}
+        </mesh>
+      ))}
+      <mesh position={[W / 2, H - 0.4, 25]} receiveShadow>
+        <boxGeometry args={[W - 24, 1.2, 18]} />
         <meshStandardMaterial color="#1b1d20" roughness={0.92} />
       </mesh>
-      {[11, 243].map((x) => (
+      {[11, W - 11].map((x) => (
         <mesh key={x} position={[x, H - 2.4, 25]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[2.7, 2.7, 19, 18]} />
           {steel()}
@@ -1812,13 +1883,180 @@ function ConveyorModel({ inst }: { inst: PartInstance }) {
         <cylinderGeometry args={[4.4, 4.4, 12, 18]} />
         <meshStandardMaterial color="#1f5fa8" roughness={0.45} metalness={0.3} />
       </mesh>
+      {inst.props.end === "stop" && (
+        <mesh position={[inst.props.dir === "left" ? 16 : X1 + 2, H + 3, 25]}>
+          <boxGeometry args={[1.6, 7, 18]} />
+          <meshStandardMaterial color="#f5c542" />
+        </mesh>
+      )}
       {(L?.marks ?? []).map((u) => (
         <mesh key={u.toFixed(1)} position={[18 + u, H - 9, 46]} rotation={[-0.5, 0, 0]}>
           <boxGeometry args={[20, 1.2, 16]} />
           <meshStandardMaterial color="#3a4250" roughness={0.6} />
         </mesh>
       ))}
-      {boxes}
+      {items}
+    </group>
+  );
+}
+
+/** Hopper on a gantry over the belt. */
+function DispenserModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const [lvl = 0, cap = 40] = L?.levels ?? [];
+  const frac = Math.max(0.05, Math.min(1, lvl / cap));
+  return (
+    <group>
+      <mesh position={[12.7, 50, 15.24]} castShadow>
+        <cylinderGeometry args={[11, 4, 22, 24, 1, true]} />
+        <meshStandardMaterial color="#c3cad1" metalness={0.8} roughness={0.3} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh position={[12.7, 39 + 11 * frac, 15.24]}>
+        <cylinderGeometry args={[4 + 7 * frac, 4, 22 * frac, 24]} />
+        <meshStandardMaterial color="#f3dfae" roughness={0.5} />
+      </mesh>
+      <mesh position={[12.7, 36, 15.24]}>
+        <cylinderGeometry args={[1.4, 1, 5, 12]} />
+        <meshStandardMaterial color={L?.on ? "#f3dfae" : "#4a4f56"} />
+      </mesh>
+      {[1, 24.4].map((x) => (
+        <mesh key={x} position={[x, 30, 15.24]} castShadow>
+          <boxGeometry args={[2, 60, 2]} />
+          {steel()}
+        </mesh>
+      ))}
+      <mesh position={[12.7, 59, 15.24]}>
+        <boxGeometry args={[25.4, 2, 3]} />
+        {steel()}
+      </mesh>
+    </group>
+  );
+}
+
+/** Heated tunnel over the belt; the inside glows with the temperature. */
+function OvenModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const [T = 25, set = 180] = L?.levels ?? [];
+  const glow = Math.max(0, Math.min(1, (T - 40) / Math.max(1, set - 40)));
+  return (
+    <group>
+      <mesh position={[50.8, 48, 16.5]} castShadow>
+        <boxGeometry args={[101.6, 4, 33]} />
+        <meshStandardMaterial color="#8b949c" metalness={0.7} roughness={0.35} />
+      </mesh>
+      {[1.5, 31.5].map((z) => (
+        <mesh key={z} position={[50.8, 39, z]} castShadow>
+          <boxGeometry args={[101.6, 18, 3]} />
+          <meshStandardMaterial color="#8b949c" metalness={0.7} roughness={0.35} transparent opacity={0.85} />
+        </mesh>
+      ))}
+      <mesh position={[50.8, 45.6, 16.5]}>
+        <boxGeometry args={[96, 0.8, 26]} />
+        <meshStandardMaterial color="#ff7a2a" emissive="#ff5a1a" emissiveIntensity={glow * 2.4} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Rolling drum across the belt. */
+function RollerModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const drum = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    if (drum.current) drum.current.rotation.y = THREE.MathUtils.degToRad(L?.angle ?? 0);
+  });
+  return (
+    <group>
+      <mesh ref={drum} position={[10.16, 36, 16.5]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[4.6, 4.6, 22, 20]} />
+        <meshStandardMaterial color="#d9dee3" metalness={0.8} roughness={0.25} />
+      </mesh>
+      {[2, 31].map((z) => (
+        <mesh key={z} position={[10.16, 22, z]} castShadow>
+          <boxGeometry args={[14, 44, 2]} />
+          <meshStandardMaterial color="#3a4250" roughness={0.6} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** SCARA arm: column, two links turning in the horizontal plane, a gripper that dips at pick and place. */
+function RobotArmModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const l1 = useRef<THREE.Group>(null);
+  const l2 = useRef<THREE.Group>(null);
+  const grip = useRef<THREE.Group>(null);
+  const [, , , carry = -1, ph = 0, px = -40, py = 40] = L?.pose ?? [];
+  useFrame(() => {
+    const [tx = 0, ty = 0, , , phase = 0] = L?.pose ?? [];
+    const A = 42;
+    const B = 40;
+    const d = Math.max(2.5, Math.min(A + B - 0.01, Math.hypot(tx, ty)));
+    const a2 = Math.acos(Math.max(-1, Math.min(1, (d * d - A * A - B * B) / (2 * A * B))));
+    const a1 = Math.atan2(ty, tx) - Math.atan2(B * Math.sin(a2), A + B * Math.cos(a2));
+    // canvas y is the scene's z: a rotation about +y by −angle turns +x toward +z
+    if (l1.current) l1.current.rotation.y = -a1;
+    if (l2.current) l2.current.rotation.y = -a2;
+    if (grip.current) grip.current.position.y = THREE.MathUtils.damp(grip.current.position.y, phase === 2 || phase === 4 ? -14 : -4, 12, 1 / 60);
+  });
+  const fill = inst.props.task === "fill";
+  return (
+    <group>
+      <mesh position={[15.24, 2, 15.24]} castShadow receiveShadow>
+        <boxGeometry args={[30.48, 4, 30.48]} />
+        <meshStandardMaterial color="#2b2f35" roughness={0.6} />
+      </mesh>
+      <mesh position={[15.24, 26, 15.24]} castShadow>
+        <cylinderGeometry args={[7, 8, 44, 24]} />
+        <meshStandardMaterial color="#f2a33a" roughness={0.45} metalness={0.2} />
+      </mesh>
+      {fill && (
+        <group position={[15.24 + px, 0, 15.24 + py]}>
+          <mesh position={[0, 4, 0]}>
+            <cylinderGeometry args={[6.4, 5, 8, 24, 1, true]} />
+            <meshStandardMaterial color="#c3cad1" metalness={0.8} roughness={0.3} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[0, 6.5, 0]}>
+            <cylinderGeometry args={[5.8, 5.8, 1, 24]} />
+            <meshStandardMaterial color="#5c7a35" roughness={0.8} />
+          </mesh>
+        </group>
+      )}
+      <group ref={l1} position={[15.24, 50, 15.24]}>
+        <mesh position={[21, 0, 0]} castShadow>
+          <boxGeometry args={[50, 7, 10]} />
+          <meshStandardMaterial color="#f2a33a" roughness={0.45} metalness={0.2} />
+        </mesh>
+        <group ref={l2} position={[42, -4, 0]}>
+          <mesh position={[20, 0, 0]} castShadow>
+            <boxGeometry args={[46, 5, 8]} />
+            <meshStandardMaterial color="#f7bf63" roughness={0.45} metalness={0.2} />
+          </mesh>
+          <group ref={grip} position={[40, -4, 0]}>
+            <mesh position={[0, 0, 0]} castShadow>
+              <cylinderGeometry args={[1.4, 1.4, 14, 12]} />
+              {steel()}
+            </mesh>
+            <mesh position={[0, -8, 0]}>
+              <boxGeometry args={[6, 2, 6]} />
+              <meshStandardMaterial color="#3a3f47" />
+            </mesh>
+            {carry >= 0 && ph >= 2 && ph <= 4 && (
+              <group position={[0, -16, 0]}>
+                {carry === 8 ? (
+                  <mesh>
+                    <sphereGeometry args={[3, 12, 10]} />
+                    <meshStandardMaterial color="#5c7a35" />
+                  </mesh>
+                ) : (
+                  <Item3D kind={carry} />
+                )}
+              </group>
+            )}
+          </group>
+        </group>
+      </group>
     </group>
   );
 }
@@ -1828,6 +2066,23 @@ function ProxSensorModel({ inst }: { inst: PartInstance }) {
   const L = useLive(inst.id);
   const kind = String(inst.props.kind ?? "photo");
   const on = !!L?.indicator;
+  if (kind === "vision")
+    return (
+      <group>
+        <mesh position={[6.35, 22, 8]} castShadow>
+          <boxGeometry args={[2, 44, 2]} />
+          {steel()}
+        </mesh>
+        <mesh position={[6.35, 44, 16]} castShadow>
+          <boxGeometry args={[10, 9, 20]} />
+          <meshStandardMaterial color="#1f2a3a" roughness={0.5} />
+        </mesh>
+        <mesh position={[6.35, 44, 27]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[3, 3, 3, 18]} />
+          <meshStandardMaterial color="#0b0d10" emissive={on ? "#ff3b30" : "#000"} emissiveIntensity={on ? 1.5 : 0} />
+        </mesh>
+      </group>
+    );
   const r = kind === "inductive" ? 3 : 4.3;
   const face = kind === "inductive" ? "#f2a33a" : kind === "capacitive" ? "#3d8bff" : "#2a2d33";
   return (
@@ -2102,7 +2357,17 @@ export function PartModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
     case "gait-leg":
       return <GaitLegModel inst={inst} />;
     case "conveyor":
-      return <ConveyorModel inst={inst} />;
+    case "conveyor-long":
+    case "conveyor-short":
+      return <ConveyorModel inst={inst} def={def} />;
+    case "batter-dispenser":
+      return <DispenserModel inst={inst} />;
+    case "oven":
+      return <OvenModel inst={inst} />;
+    case "roller":
+      return <RollerModel inst={inst} />;
+    case "robot-arm":
+      return <RobotArmModel inst={inst} />;
     case "prox-sensor":
       return <ProxSensorModel inst={inst} />;
     case "bin":

@@ -1,6 +1,7 @@
 import { ArrowDownToLine, ArrowUpToLine, Eraser, Minus, MousePointer2, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ADDRESS_GROUPS, type Cell, emptyRung, LADDER_COLS, type LadderProgram, type Out, type OutKind, parseLadder, type Rung, serialiseLadder } from "../core/plc";
+import { getBoard } from "../core/boards";
+import { ADDRESS_GROUPS, type Cell, emptyRung, groupAddrs, ioAddr, LADDER_COLS, type LadderProgram, type Out, type OutKind, parseLadder, type Rung, serialiseLadder } from "../core/plc";
 import { useStudio } from "../store";
 
 const CW = 76; // cell width
@@ -53,6 +54,7 @@ export function LadderEditor() {
   const code = useStudio((s) => s.project.code.ladder);
   const setCode = useStudio((s) => s.setCode);
   const plc = useStudio((s) => s.snap?.plc);
+  const points = useStudio((s) => getBoard(s.project.boardId).pins.filter((p) => /^X\d+$/.test(p.label)).length || 8);
   const running = useStudio((s) => s.sim.running);
   const prog = useMemo(() => parseLadder(code), [code]);
   const [tool, setTool] = useState<Tool>("select");
@@ -180,7 +182,7 @@ export function LadderEditor() {
           >
             {ADDRESS_GROUPS.map((g) => (
               <optgroup key={g.prefix} label={g.label}>
-                {Array.from({ length: g.n }, (_, i) => `${g.prefix}${i}`).map((a) => (
+                {groupAddrs(g).map((a) => (
                   <option key={a} value={a}>
                     {a}
                     {symbol(a) ? ` · ${symbol(a)}` : ""}
@@ -242,8 +244,8 @@ export function LadderEditor() {
         <span className={`run-badge ${running ? "on" : ""}`}>{running ? `RUN · ${plc?.scans ?? 0} scans` : "STOP"}</span>
         {["X", "Y"].map((g) => (
           <span key={g} className="io-row">
-            {Array.from({ length: 8 }, (_, i) => {
-              const a = `${g}${i}`;
+            {Array.from({ length: points }, (_, i) => {
+              const a = ioAddr(g, i);
               return (
                 <span key={a} className={`io ${bit(a) ? "on" : ""} ${g === "Y" ? "y" : ""}`} title={symbol(a) ?? a}>
                   {a}

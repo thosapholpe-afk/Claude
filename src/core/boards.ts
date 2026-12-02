@@ -931,15 +931,16 @@ function nodemcu(): BoardDef {
 }
 
 // ---------------------------------------------------------------------------
-// Compact PLC, 8 × 24 V inputs / 8 × 24 V source (transistor) outputs, FX-style addresses.
+// Compact PLC, 8 or 16 × 24 V inputs / source (transistor) outputs, FX-style octal addresses.
 // ---------------------------------------------------------------------------
-function plc(): BoardDef {
-  const W = 120;
+function plc(points: 8 | 16 = 8): BoardDef {
+  const W = points === 16 ? 180 : 120;
   const H = 90;
   const pitch = 3 * P; // screw-terminal pitch 7.62 mm
   const pins: BoardPin[] = [];
-  const top = ["24V", "0V", "S/S", ...Array.from({ length: 8 }, (_, i) => `X${i}`)];
-  const bottom = ["0V", "COM", ...Array.from({ length: 8 }, (_, i) => `Y${i}`)];
+  const oct = (p: string, i: number) => `${p}${i < 8 ? i : 10 + (i - 8)}`;
+  const top = ["24V", "0V", "S/S", ...Array.from({ length: points }, (_, i) => oct("X", i))];
+  const bottom = ["0V", "COM", ...Array.from({ length: points }, (_, i) => oct("Y", i))];
   const x0t = Math.round((W - (top.length - 1) * pitch) / 2 / P) * P;
   const x0b = Math.round((W - (bottom.length - 1) * pitch) / 2 / P) * P;
   const yT = 2 * P;
@@ -951,7 +952,8 @@ function plc(): BoardDef {
     else if (l === "S/S") pins.push(ctrlPin("ss", "S/S", x, yT, ["S/S"]));
     else {
       const n = Number(l.slice(1));
-      pins.push(gpioPin(`x${n}`, l, x, yT, n, ["digital"], [l, `X00${n}`, `I0.${n}`, `%IX0.${n}`], { inputOnly: true }));
+      const idx = n < 10 ? n : 8 + (n - 10);
+      pins.push(gpioPin(`x${n}`, l, x, yT, idx, ["digital"], [l, `X${String(n).padStart(3, "0")}`, `I${Math.floor(idx / 8)}.${idx % 8}`, `%IX${Math.floor(idx / 8)}.${idx % 8}`], { inputOnly: true }));
     }
   });
   bottom.forEach((l, i) => {
@@ -960,13 +962,14 @@ function plc(): BoardDef {
     else if (l === "COM") pins.push(powerPin("com", "COM", x, yB, 0, ["COM"]));
     else {
       const n = Number(l.slice(1));
-      pins.push(gpioPin(`y${n}`, l, x, yB, 100 + n, ["digital"], [l, `Y00${n}`, `Q0.${n}`, `%QX0.${n}`]));
+      const idx = n < 10 ? n : 8 + (n - 10);
+      pins.push(gpioPin(`y${n}`, l, x, yB, 100 + idx, ["digital"], [l, `Y${String(n).padStart(3, "0")}`, `Q${Math.floor(idx / 8)}.${idx % 8}`, `%QX${Math.floor(idx / 8)}.${idx % 8}`]));
     }
   });
   return {
-    id: "plc-fx16",
-    name: "PLC 16 I/O (8 in / 8 out, 24 V)",
-    short: "PLC",
+    id: points === 16 ? "plc-fx32" : "plc-fx16",
+    name: points === 16 ? "PLC 32 I/O (16 in / 16 out, 24 V)" : "PLC 16 I/O (8 in / 8 out, 24 V)",
+    short: points === 16 ? "PLC-32" : "PLC",
     vendor: "Generic FX-style",
     mcu: "Ladder logic CPU, 10 ms scan",
     family: "plc",
@@ -990,12 +993,12 @@ function plc(): BoardDef {
     constants: {},
     i2c: { sda: "x0", scl: "x1" },
     notes: [
-      "Inputs X0–X7 switch at 24 V (sinking: wire a contact from 24V to the input).",
+      points === 16 ? "Inputs X0–X7 and X10–X17 (octal, FX style) switch at 24 V (sinking: wire a contact from 24V to the input)." : "Inputs X0–X7 switch at 24 V (sinking: wire a contact from 24V to the input).",
       "Outputs Y0–Y7 source 24 V up to 0.5 A — lamps and contactor coils go from Y to 0V.",
       "The 24V / 0V terminals are the built-in service supply for sensors and pushbuttons.",
     ],
     maxComponentZ: 0,
-    look: { title: "TC-PLC 16MT", tx: 8, ty: 46, size: 4, spacing: 0.3, leds: [] },
+    look: { title: points === 16 ? "TC-PLC 32MT" : "TC-PLC 16MT", tx: 8, ty: 46, size: 4, spacing: 0.3, leds: [] },
   };
 }
 
@@ -1024,7 +1027,7 @@ export const builtinLedId = (b: BoardDef) => b.builtinLed ?? (b.family === "rp20
 /** Whether the on-board LED is lit for a driven pin level. */
 export const builtinLedLit = (b: BoardDef, drive: { level?: number } | undefined) => (drive ? (b.builtinActiveLow ? drive.level === 0 : !!drive.level) : false);
 
-export const BOARDS: BoardDef[] = [esp32(), esp32s3(), nodemcu(), uno(), nano(), mega(), pico(), pico(true), pi4(), plc()];
+export const BOARDS: BoardDef[] = [esp32(), esp32s3(), nodemcu(), uno(), nano(), mega(), pico(), pico(true), pi4(), plc(), plc(16)];
 export const isPlc = (b: BoardDef) => b.family === "plc";
 
 const byId = new Map(BOARDS.map((b) => [b.id, b]));

@@ -101,6 +101,78 @@ function Terminals({ def }: { def: PartDef }) {
 }
 
 /** Push-in air fittings (blue collet) for air ports, screw terminals for the rest. */
+/** A product on a conveyor, centred at (x, y): kind codes from conveyor.ts (0 plastic … 7 carton). */
+function ItemArt({ kind, x, y, n, cap, scale = 1 }: { kind: number; x: number; y: number; n: number; cap: number; scale?: number }) {
+  const t = `translate(${x} ${y}) scale(${scale})`;
+  switch (kind) {
+    case 0:
+    case 1: {
+      const metal = kind === 1;
+      return (
+        <g transform={t}>
+          <rect x={-7.4} y={-5.7} width={16} height={13} rx={1} fill="#000" opacity={0.35} />
+          <rect x={-8} y={-6.5} width={16} height={13} rx={1} fill={metal ? "url(#tc-metal)" : "#e8742b"} stroke={metal ? "#6f7880" : "#9a4512"} strokeWidth={0.35} />
+          <text x={0} y={1.2} fontSize={3} textAnchor="middle" fill={metal ? "#3b4249" : "#fff3e8"} fontFamily="Chakra Petch" fontWeight={700}>
+            {metal ? "Fe" : "PP"}
+          </text>
+        </g>
+      );
+    }
+    case 2:
+      return (
+        <g transform={t}>
+          <ellipse cx={0} cy={0} rx={5.6} ry={4.8} fill="#f3dfae" stroke="#d8bd7c" strokeWidth={0.4} />
+          <ellipse cx={-1.4} cy={-1.4} rx={1.6} ry={1.1} fill="#fff6dc" opacity={0.8} />
+        </g>
+      );
+    case 3:
+    case 4:
+    case 5: {
+      const bad = kind === 4;
+      return (
+        <g transform={t}>
+          <rect x={-7.6} y={-6.2} width={15.2} height={12.4} rx={1.6} fill={bad ? "#d9a07a" : "#f6e7c1"} stroke={bad ? "#9a4512" : "#d8bd7c"} strokeWidth={0.35} />
+          <rect x={-6.4} y={-5} width={12.8} height={10} rx={1.2} fill="none" stroke={bad ? "#9a4512" : "#e8d49c"} strokeWidth={0.25} opacity={0.6} />
+          {bad && <path d="M-6 -3 L-1 0 L-4 3 M2 -5 L4 -1 L1 2 L5 5" fill="none" stroke="#5c2a12" strokeWidth={0.6} />}
+          {kind === 5 && (
+            <g>
+              <rect x={-6} y={-1.8} width={12} height={3.6} rx={1.8} fill="#6b8a3a" />
+              <circle cx={-3.4} cy={-0.4} r={0.8} fill="#c98a4a" />
+              <circle cx={0.6} cy={0.6} r={0.7} fill="#e3c27a" />
+              <circle cx={3.4} cy={-0.6} r={0.7} fill="#9cc05a" />
+            </g>
+          )}
+        </g>
+      );
+    }
+    case 6:
+      return (
+        <g transform={t}>
+          <rect x={-7.2} y={-3.4} width={14.4} height={6.8} rx={3.4} fill="#e0a24a" stroke="#9a5d12" strokeWidth={0.4} />
+          <rect x={-6.4} y={-2.4} width={12.8} height={1.4} rx={0.7} fill="#f3c97a" opacity={0.8} />
+          <ellipse cx={-7.2} cy={0} rx={1.2} ry={3.4} fill="#c98a3a" />
+          <ellipse cx={7.2} cy={0} rx={1.2} ry={3.4} fill="#6b8a3a" />
+        </g>
+      );
+    case 7:
+      return (
+        <g transform={t}>
+          <rect x={-7.4} y={-5.7} width={16} height={13} rx={0.6} fill="#000" opacity={0.3} />
+          <rect x={-8} y={-6.5} width={16} height={13} rx={0.6} fill="#c79a5a" stroke="#7a5a2a" strokeWidth={0.35} />
+          <rect x={-6.8} y={-5.3} width={13.6} height={10.6} rx={0.4} fill="#8a6a3a" />
+          {Array.from({ length: Math.min(n, cap, 6) }, (_, i) => (
+            <rect key={i} x={-6.2 + (i % 2) * 6.6} y={-4.7 + Math.floor(i / 2) * 3.3} width={6} height={2.8} rx={1.4} fill="#e0a24a" stroke="#9a5d12" strokeWidth={0.2} />
+          ))}
+          <text x={0} y={8.6} fontSize={1.8} textAnchor="middle" fill="#e8f0ff" fontFamily="IBM Plex Mono" fontWeight={700}>
+            {n}/{cap}
+          </text>
+        </g>
+      );
+    default:
+      return null;
+  }
+}
+
 function Ports({ def, dark }: { def: PartDef; dark?: boolean }) {
   return (
     <g>
@@ -1335,36 +1407,34 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
         </g>
       );
     }
-    case "conveyor": {
+    case "conveyor":
+    case "conveyor-long":
+    case "conveyor-short": {
       const it = L.items ?? [];
       const off = (((L.pos ?? 0) % 9) + 9) % 9;
       const running = !!L.on;
+      const W = def.w;
       const X0 = 18;
-      const X1 = 236;
+      const X1 = W - 18;
       const cleats: number[] = [];
       for (let x = X0 - 6 + off; x < X1 + 6; x += 9) cleats.push(x);
-      const boxes: ReactNode[] = [];
-      for (let i = 0; i < it.length; i += 4) {
-        const [u, side, metal, state] = [it[i], it[i + 1], it[i + 2], it[i + 3]];
-        const x = X0 + u - 8;
-        const y = 25 - 6.5 + side;
-        const fade = state === 2 ? Math.max(0, 1 - (u - 210) / 14) : state === 1 ? Math.max(0, 1 - Math.max(0, Math.abs(side) - 14) / 14) : 1;
-        boxes.push(
+      const items: ReactNode[] = [];
+      for (let i = 0; i < it.length; i += 5) {
+        const [u, side, kind, state, n] = [it[i], it[i + 1], it[i + 2], it[i + 3], it[i + 4]];
+        const past = state === 2 ? Math.max(0, u < 0 ? -u : u - (X1 - X0)) : 0;
+        const fade = state === 2 ? Math.max(0, 1 - past / 14) : state === 1 ? Math.max(0, 1 - Math.max(0, Math.abs(side) - 14) / 14) : 1;
+        items.push(
           <g key={i} opacity={fade}>
-            <rect x={x + 0.6} y={y + 0.8} width={16} height={13} rx={1} fill="#000" opacity={0.35} />
-            <rect x={x} y={y} width={16} height={13} rx={1} fill={metal ? "url(#tc-metal)" : "#e8742b"} stroke={metal ? "#6f7880" : "#9a4512"} strokeWidth={0.35} />
-            <rect x={x + 1.6} y={y + 1.6} width={12.8} height={9.8} rx={0.6} fill="none" stroke={metal ? "rgba(0,0,0,.18)" : "rgba(255,255,255,.25)"} strokeWidth={0.3} />
-            <text x={x + 8} y={y + 8.2} fontSize={3} textAnchor="middle" fill={metal ? "#3b4249" : "#fff3e8"} fontFamily="Chakra Petch" fontWeight={700}>
-              {metal ? "Fe" : "PP"}
-            </text>
+            <ItemArt kind={kind} x={X0 + u} y={25 + side} n={n} cap={L.levels?.[0] ?? 6} />
           </g>,
         );
       }
+      const dirLeft = inst.props.dir === "left";
+      const endStop = inst.props.end === "stop";
       return (
         <g>
-          <rect x={1} y={9} width={254} height={34} rx={2} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
-          <rect x={0} y={8} width={254} height={34} rx={2} fill="#2c3440" stroke="#151a21" strokeWidth={0.4} />
-          {/* belt between the rollers, cleat lines move with the belt */}
+          <rect x={1} y={9} width={W} height={34} rx={2} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect x={0} y={8} width={W} height={34} rx={2} fill="#2c3440" stroke="#151a21" strokeWidth={0.4} />
           <rect x={X0 - 6} y={16} width={X1 - X0 + 12} height={18} fill="#1b1d20" />
           <g stroke="#30343a" strokeWidth={0.9}>
             {cleats.map((x) => (
@@ -1373,10 +1443,15 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
           </g>
           <rect x={X0 - 10} y={14.6} width={5.4} height={20.8} rx={2.7} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
           <rect x={X1 + 4.6} y={14.6} width={5.4} height={20.8} rx={2.7} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
-          {/* side rails */}
-          <rect x={3} y={10.2} width={248} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
-          <rect x={3} y={34.4} width={248} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
-          {/* reject chutes where a pusher stands across the belt */}
+          <rect x={3} y={10.2} width={W - 6} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          <rect x={3} y={34.4} width={W - 6} height={5.4} rx={0.8} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.25} />
+          {endStop && <rect x={dirLeft ? X0 - 3.4 : X1 + 1.6} y={15.6} width={1.8} height={18.8} rx={0.5} fill="#f5c542" stroke="#8a6d12" strokeWidth={0.25} />}
+          {/* travel direction on the rail */}
+          <g fill="#5d6b80">
+            {[0.3, 0.5, 0.7].map((f) => (
+              <path key={f} d={dirLeft ? `M${X0 + f * (X1 - X0) + 2} 11.2 l-3 1.7 l3 1.7 Z` : `M${X0 + f * (X1 - X0) - 2} 11.2 l3 1.7 l-3 1.7 Z`} />
+            ))}
+          </g>
           {(L.marks ?? []).map((u) => (
             <g key={u.toFixed(1)}>
               <rect x={X0 + u - 10} y={34.2} width={20} height={15.6} rx={1} fill="#3a4250" stroke="#1d232c" strokeWidth={0.3} />
@@ -1386,22 +1461,21 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
               </text>
             </g>
           ))}
-          {/* drive: 24 V gear motor at the left roller */}
           <rect x={1} y={39} width={15} height={11.4} rx={1.2} fill="#1f5fa8" stroke="#123d70" strokeWidth={0.3} />
           <circle cx={13} cy={42} r={1.1} fill={running ? "#2bd96b" : "#20402c"} />
-          {boxes}
+          {items}
           <text x={3} y={5.6} fontSize={2.6} fill="var(--text)" fontFamily="Chakra Petch" fontWeight={700}>
-            {inst.label} · belt conveyor 1.1 m
+            {inst.label} · belt conveyor {def.name.match(/[\d.]+ m/)?.[0] ?? ""}
           </text>
-          <text x={251} y={5.6} fontSize={2.3} textAnchor="end" fill={running ? "#2bd96b" : "var(--text-2)"} fontFamily="IBM Plex Mono" fontWeight={600}>
-            {running ? `RUN ${Math.abs(L.speed ?? 0)} mm/s${(L.speed ?? 0) < 0 ? " ◀" : " ▶"}` : "STOPPED"}
+          <text x={W - 3} y={5.6} fontSize={2.3} textAnchor="end" fill={running ? "#2bd96b" : "var(--text-2)"} fontFamily="IBM Plex Mono" fontWeight={600}>
+            {running ? `RUN ${Math.abs(L.speed ?? 0)} mm/s ${(L.speed ?? 0) < 0 ? "◀" : "▶"}` : "STOPPED"}
           </text>
-          <text x={251} y={47.6} fontSize={2} textAnchor="end" fill="var(--text-2)" fontFamily="IBM Plex Mono">
+          <text x={W - 3} y={47.6} fontSize={2} textAnchor="end" fill="var(--text-2)" fontFamily="IBM Plex Mono">
             {(L.text ?? []).join(" · ")}
           </text>
-          {!it.length && (
-            <text x={X0 + 2} y={26.2} fontSize={2.2} fill="#8a95ab" fontFamily="Chakra Petch">
-              ← click the belt to load a box
+          {!it.length && inst.props.mix !== "none" && (
+            <text x={dirLeft ? X1 - 2 : X0 + 2} y={26.2} fontSize={2.2} textAnchor={dirLeft ? "end" : "start"} fill="#8a95ab" fontFamily="Chakra Petch">
+              {dirLeft ? "click the belt to load →" : "← click the belt to load"}
             </text>
           )}
           <Ports def={def} dark />
@@ -1410,6 +1484,30 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
     }
     case "prox-sensor": {
       const kind = String(inst.props.kind ?? "photo");
+      if (kind === "vision") {
+        const on = !!L.indicator;
+        return (
+          <g>
+            <path d="M3.2 31.6 L-5 49 H17.7 L9.5 31.6 Z" fill={on ? "#ff5f6d" : "#7dd3fc"} opacity={on ? 0.3 : 0.12} />
+            <rect x={1.4} y={2.6} width={9.9} height={23} rx={1.6} fill="#1f2a3a" stroke="#0e141d" strokeWidth={0.3} />
+            <rect x={2.6} y={4.4} width={7.5} height={4} rx={0.6} fill="#0b1630" />
+            <text x={6.35} y={7.3} fontSize={1.7} textAnchor="middle" fill="#7dd3fc" fontFamily="IBM Plex Mono" fontWeight={700}>
+              QC
+            </text>
+            <IndicatorLed x={4} y={11} on={!!L.powered} color="#2bd96b" />
+            <IndicatorLed x={8.7} y={11} on={on} color="#ff3b30" />
+            <rect x={3.4} y={25.6} width={5.9} height={6.4} rx={1} fill="#2b2f35" />
+            <circle cx={6.35} cy={30.2} r={2.4} fill="#0b0d10" stroke="#5b636b" strokeWidth={0.4} />
+            <circle cx={5.7} cy={29.6} r={0.7} fill="#7dd3fc" opacity={0.7} />
+            <text x={11.6} y={13} fontSize={1.5} fill="var(--text-2)" fontFamily="Chakra Petch" fontWeight={700} transform="rotate(90 11.6 13)">
+              {"CAM" + (inst.props.legend ? ` · ${inst.props.legend}` : "")}
+            </text>
+            {def.pins.map((pp, i) => (
+              <circle key={pp.id} cx={pp.x} cy={pp.y} r={0.95} fill={["#8a5a2b", "#2f6fd6", "#1b1d20"][i]} stroke="#d9dee3" strokeWidth={0.3} />
+            ))}
+          </g>
+        );
+      }
       const face = kind === "inductive" ? "#f2a33a" : kind === "capacitive" ? "#3d8bff" : "#2a2d33";
       const on = !!L.indicator;
       const legend = String(inst.props.legend ?? "");
@@ -1459,11 +1557,135 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
           <text x={15.24} y={7.4} fontSize={2.6} textAnchor="middle" fill="#fff" fontFamily="IBM Plex Mono" fontWeight={700}>
             {n}/{cap}
           </text>
+          {inst.props.legend ? (
+            <text x={15.24} y={-1.4} fontSize={2} textAnchor="middle" fill="var(--text-2)" fontFamily="Chakra Petch" fontWeight={700}>
+              {String(inst.props.legend)}
+            </text>
+          ) : null}
           {full && (
             <text x={15.24} y={10.6} fontSize={1.6} textAnchor="middle" fill="#ffd2d6" fontFamily="Chakra Petch" fontWeight={700}>
               FULL · click to empty
             </text>
           )}
+        </g>
+      );
+    }
+    case "batter-dispenser": {
+      const [lvl = 0, cap = 40] = L.levels ?? [];
+      const frac = Math.max(0, Math.min(1, lvl / cap));
+      const open = !!L.on;
+      return (
+        <g>
+          <circle cx={12.7} cy={16.5} r={11.6} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <circle cx={12.7} cy={15.24} r={11.4} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.4} />
+          <circle cx={12.7} cy={15.24} r={9.6} fill="#2a2f36" />
+          <circle cx={12.7} cy={15.24} r={1.5 + 8 * frac} fill="#f3dfae" stroke="#d8bd7c" strokeWidth={0.3} />
+          <circle cx={12.7} cy={15.24} r={2} fill={open ? "#f3dfae" : "#4a4f56"} stroke="#1b1d20" strokeWidth={0.4} />
+          {open && <circle cx={12.7} cy={15.24} r={3.6} fill="none" stroke="#f3dfae" strokeWidth={0.6} opacity={0.7} />}
+          <IndicatorLed x={22.6} y={27.4} on={!!L.indicator} color="#ff3b30" />
+          <text x={12.7} y={29.6} fontSize={1.7} textAnchor="middle" fill="#e8f0ff" fontFamily="IBM Plex Mono" fontWeight={700}>
+            {Math.round(lvl)}/{cap}
+          </text>
+          <Ports def={def} dark />
+        </g>
+      );
+    }
+    case "oven": {
+      const [T = 25, set = 180] = L.levels ?? [];
+      const glow = Math.max(0, Math.min(1, (T - 40) / Math.max(1, set - 40)));
+      return (
+        <g>
+          <rect x={0.8} y={1.4} width={101.6} height={33.02} rx={2.4} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect width={101.6} height={33.02} rx={2.4} fill="rgba(120,40,30,0.32)" stroke="#8b949c" strokeWidth={0.6} />
+          <rect x={1.6} y={3.6} width={98.4} height={4} rx={1} fill="url(#tc-metal)" />
+          <rect x={1.6} y={25.6} width={98.4} height={4} rx={1} fill="url(#tc-metal)" />
+          <path d={Array.from({ length: 18 }, (_, i) => `${i ? "L" : "M"}${6 + i * 5.2} ${i % 2 ? 12 : 21}`).join(" ")} fill="none" stroke={`rgb(${120 + 135 * glow},${60 + 70 * glow},${40})`} strokeWidth={0.9} opacity={0.35 + 0.6 * glow} />
+          {glow > 0.2 && <rect x={4} y={9} width={93.6} height={15} fill="#ff7a2a" opacity={0.08 + 0.12 * glow} />}
+          <rect x={36} y={28.6} width={30} height={4} rx={0.8} fill="#141518" />
+          <text x={51} y={31.6} fontSize={2.4} textAnchor="middle" fill={L.indicator ? "#2bd96b" : "#ffb020"} fontFamily="IBM Plex Mono" fontWeight={700}>
+            {Math.round(T)} °C
+          </text>
+          <text x={51} y={6.6} fontSize={2} textAnchor="middle" fill="#2b2d31" fontFamily="Chakra Petch" fontWeight={700}>
+            {inst.label} · OVEN {set} °C {L.indicator ? "· READY" : L.on ? "· HEATING" : ""}
+          </text>
+          <Ports def={def} dark />
+        </g>
+      );
+    }
+    case "roller": {
+      const a = ((L.angle ?? 0) % 36) / 36;
+      return (
+        <g>
+          <rect x={0.6} y={1.2} width={20.32} height={33.02} rx={1.6} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect x={0} y={3.4} width={20.32} height={27} rx={1.6} fill="#3a4250" stroke="#1d232c" strokeWidth={0.3} />
+          <rect x={5.2} y={5} width={9.9} height={24} rx={4.9} fill="url(#tc-metal)" stroke="#6f7880" strokeWidth={0.3} />
+          <g stroke="#7d868f" strokeWidth={0.5}>
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <line key={i} x1={5.6} y1={6 + ((i + a) % 6) * 3.9} x2={14.7} y2={6 + ((i + a) % 6) * 3.9} />
+            ))}
+          </g>
+          <IndicatorLed x={17.4} y={31.6} on={!!L.on} color="#2bd96b" />
+          <text x={10.16} y={32.4} fontSize={1.6} textAnchor="middle" fill="var(--text-2)" fontFamily="Chakra Petch" fontWeight={700}>
+            ROLL
+          </text>
+          <Ports def={def} dark />
+        </g>
+      );
+    }
+    case "robot-arm": {
+      const [tx = 0, ty = 0, closed = 0, carry = -1, , px = -40, py = 40, qx = 40, qy = 40] = L.pose ?? [];
+      const c = 15.24;
+      const L1 = 42;
+      const L2 = 40;
+      const d = Math.max(2.5, Math.min(L1 + L2 - 0.01, Math.hypot(tx, ty)));
+      const a2 = Math.acos(Math.max(-1, Math.min(1, (d * d - L1 * L1 - L2 * L2) / (2 * L1 * L2))));
+      const a1 = Math.atan2(ty, tx) - Math.atan2(L2 * Math.sin(a2), L1 + L2 * Math.cos(a2));
+      const ex = c + L1 * Math.cos(a1);
+      const ey = c + L1 * Math.sin(a1);
+      const gx = c + tx;
+      const gy = c + ty;
+      const ga = (Math.atan2(gy - ey, gx - ex) * 180) / Math.PI;
+      const fill = inst.props.task === "fill";
+      const finger = closed ? 1.6 : 3.4;
+      return (
+        <g>
+          {/* pick and place points */}
+          {fill ? (
+            <g>
+              <circle cx={c + px} cy={c + py} r={6.4} fill="#7a5a3a" stroke="#4a3520" strokeWidth={0.4} />
+              <circle cx={c + px} cy={c + py} r={5} fill="#5c7a35" />
+              <circle cx={c + px - 1.6} cy={c + py - 1} r={1} fill="#c98a4a" />
+              <circle cx={c + px + 1.8} cy={c + py + 1.2} r={0.9} fill="#e3c27a" />
+              <circle cx={c + px + 0.4} cy={c + py - 2.6} r={0.8} fill="#9cc05a" />
+            </g>
+          ) : (
+            <circle cx={c + px} cy={c + py} r={3.6} fill="none" stroke="#f5c542" strokeWidth={0.4} strokeDasharray="1.2 0.8" />
+          )}
+          <circle cx={c + qx} cy={c + qy} r={3.6} fill="none" stroke="#7dd3fc" strokeWidth={0.4} strokeDasharray="1.2 0.8" />
+          {/* base */}
+          <rect x={0.6} y={1.2} width={30.48} height={30.48} rx={3} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect width={30.48} height={30.48} rx={3} fill="#2b2f35" stroke="#15181c" strokeWidth={0.4} />
+          <circle cx={c} cy={c} r={10} fill="#f2a33a" stroke="#9a5d12" strokeWidth={0.4} />
+          <IndicatorLed x={26.6} y={4} on={!!L.indicator} color="#2bd96b" />
+          <IndicatorLed x={26.6} y={7.4} on={!!L.on} color="#ffb020" />
+          {/* links */}
+          <line x1={c} y1={c} x2={ex} y2={ey} stroke="#9a5d12" strokeWidth={8.4} strokeLinecap="round" />
+          <line x1={c} y1={c} x2={ex} y2={ey} stroke="#f2a33a" strokeWidth={7.2} strokeLinecap="round" />
+          <line x1={ex} y1={ey} x2={gx} y2={gy} stroke="#9a5d12" strokeWidth={6} strokeLinecap="round" />
+          <line x1={ex} y1={ey} x2={gx} y2={gy} stroke="#f7bf63" strokeWidth={5} strokeLinecap="round" />
+          <circle cx={c} cy={c} r={3.4} fill="#3a3f47" stroke="#1b1d20" strokeWidth={0.4} />
+          <circle cx={ex} cy={ey} r={3} fill="#3a3f47" stroke="#1b1d20" strokeWidth={0.4} />
+          {/* gripper and what it carries */}
+          <g transform={`translate(${gx} ${gy}) rotate(${ga})`}>
+            {carry >= 0 && (carry === 8 ? <circle cx={4.6} cy={0} r={3.2} fill="#5c7a35" stroke="#3c5222" strokeWidth={0.3} /> : <ItemArt kind={carry} x={6.5} y={0} n={0} cap={6} scale={0.7} />)}
+            <rect x={-1.6} y={-3.4} width={3.6} height={6.8} rx={0.8} fill="#3a3f47" />
+            <rect x={1.6} y={-finger - 0.7} width={5.4} height={1.4} rx={0.4} fill="#c3cad1" />
+            <rect x={1.6} y={finger - 0.7} width={5.4} height={1.4} rx={0.4} fill="#c3cad1" />
+          </g>
+          <text x={c} y={29.4} fontSize={1.7} textAnchor="middle" fill="#e8f0ff" fontFamily="Chakra Petch" fontWeight={700}>
+            {inst.label} · {fill ? "FILL" : "PICK"}
+          </text>
+          <Ports def={def} dark />
         </g>
       );
     }
