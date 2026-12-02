@@ -1617,7 +1617,7 @@ export const PARTS: PartDef[] = [
     name: "Belt conveyor 1.1 m (24 V DC motor)",
     category: "control",
     description:
-      "Flat-belt conveyor driven by a 24 V DC gear motor (M+ / M−, ≈0.3 A, so a PLC output can run it directly; reverse the polarity to run backwards). Click it to load a box at the left end, or set auto-feed. Boxes are metal or plastic. Sensors placed beside the belt see the boxes passing them; an air cylinder mounted across the belt (rotated 90° above it, or 270° below) pushes boxes off; a bin at the right end catches them.",
+      "Flat-belt conveyor with a 24 V DC gear motor and its driver built in: 24 V on the run input M+ / M− (≈10 mA, straight from a PLC output) runs the belt at the set speed; reverse the polarity to run backwards. Click it to load a box at the left end, or set auto-feed. Boxes are metal or plastic. Sensors placed beside the belt see the boxes passing them; an air cylinder mounted across the belt (rotated 90° above it, or 270° below) pushes boxes off; a bin at the right end catches them.",
     w: 254,
     h: 50.8,
     h3: 40,
@@ -1639,12 +1639,13 @@ export const PARTS: PartDef[] = [
     ],
     pressable: true,
     keywords: ["conveyor", "belt", "sorting", "station", "สายพาน", "สายพานลำเลียง", "คัดแยก", "กล่อง"],
-    stamp: (c) => c.R(c.n("M+"), c.n("M-"), 80),
+    stamp: (c) => c.R(c.n("M+"), c.n("M-"), 2_400),
     post: (c) => {
       const boxes = boxesOf(c.mem);
       const V = c.v(c.n("M+")) - c.v(c.n("M-"));
       const vmax = Number(c.input.speed ?? c.props.speed ?? 200) / SCALE;
-      const drive = Math.abs(V) > 10 ? clamp(V / 24, -1.1, 1.1) : 0;
+      // the built-in driver runs at the set speed from ~15 V; below that the motor only creeps
+      const drive = Math.abs(V) >= 15 ? Math.sign(V) : Math.abs(V) > 8 ? V / 24 : 0;
       const v = drive * vmax;
       const dt = Math.max(0, c.dt);
       c.mem.belt = ((c.mem.belt ?? 0) + v * dt) % 1200;
@@ -1735,7 +1736,7 @@ export const PARTS: PartDef[] = [
         reading: Math.abs(Math.round(v * SCALE)),
         readingUnit: "mm/s",
         text: [`in ${c.mem.loaded ?? 0}`, `sorted ${c.mem.rejects ?? 0}`, `out ${c.mem.delivered ?? 0}`],
-        warn: binFull ? "The end bin is full — click the bin to empty it" : V < -10 ? "Belt running in reverse" : Math.abs(V) > 0.5 && Math.abs(V) <= 10 ? "Motor voltage too low to move the belt" : undefined,
+        warn: binFull ? "The end bin is full — click the bin to empty it" : V < -10 ? "Belt running in reverse" : Math.abs(V) > 0.5 && Math.abs(V) < 15 ? "Run input below 15 V — the belt only creeps" : undefined,
       };
     },
   },
