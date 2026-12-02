@@ -10,6 +10,7 @@ import type { Project } from "./types";
 const PART_USD: Record<string, number> = {
   led: 0.1,
   mpu6050: 2.5,
+  emg: 40,
   "rgb-led": 0.3,
   buzzer: 0.5,
   "servo-sg90": 2.5,

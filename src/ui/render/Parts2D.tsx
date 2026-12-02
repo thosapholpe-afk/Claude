@@ -535,6 +535,50 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
         </g>
       );
     }
+    case "emg": {
+      const lvl = Math.max(0, Math.min(1, L.brightness ?? 0));
+      return (
+        <g>
+          <rect x={0.4} y={0.4} width={37.6} height={20.8} rx={9} fill="#000" opacity={0.25} filter="url(#tc-soft)" />
+          <rect width={37.6} height={20.8} rx={9} fill="#1b2a4a" stroke="#3d8bff" strokeWidth={0.35} />
+          {/* electrode snaps on the back: MID, END and REF on its cable */}
+          {[
+            [6.2, "MID"],
+            [31.4, "END"],
+          ].map(([x, t]) => (
+            <g key={String(t)}>
+              <circle cx={Number(x)} cy={9} r={3.4} fill="url(#tc-metal)" stroke="#7d8790" strokeWidth={0.3} />
+              <circle cx={Number(x)} cy={9} r={1.2} fill="#5a636c" />
+              <text x={Number(x)} y={14.6} fontSize={1.2} textAnchor="middle" fill="#a7b6d6" fontFamily="IBM Plex Mono">
+                {t}
+              </text>
+            </g>
+          ))}
+          <path d="M31.4 3 C 34 -2, 38 -2, 39.5 1" stroke="#2b2f33" strokeWidth={0.8} fill="none" />
+          <circle cx={39.8} cy={1.6} r={1.6} fill="url(#tc-metal)" stroke="#7d8790" strokeWidth={0.25} />
+          <text x={39.8} y={5.2} fontSize={1} textAnchor="middle" fill="#a7b6d6" fontFamily="IBM Plex Mono">
+            REF
+          </text>
+          {/* amplifier, gain knob, activity LED */}
+          <rect x={15.2} y={4.2} width={5} height={3.6} rx={0.3} fill="#141518" />
+          <circle cx={23.6} cy={6} r={1.5} fill="#d9dee3" stroke="#7d868f" strokeWidth={0.25} />
+          <line x1={23.6} y1={6} x2={23.6} y2={4.7} stroke="#4a5058" strokeWidth={0.35} />
+          <circle cx={12.4} cy={6} r={0.9} fill={L.powered ? "#2bd96b" : "#20402c"} />
+          <circle cx={12.4} cy={9.2} r={0.9} fill="#ff9f43" opacity={0.15 + 0.85 * (L.indicator ? lvl : 0)} />
+          <text x={18.8} y={11.6} fontSize={1.6} textAnchor="middle" fill="#e8f0ff" fontFamily="Chakra Petch" fontWeight={700}>
+            EMG
+          </text>
+          <text x={18.8} y={13.6} fontSize={1.05} textAnchor="middle" fill="#cfe0ff" fontFamily="IBM Plex Mono">
+            {L.text?.[0] ?? String(inst.props.muscle ?? "quad")}
+          </text>
+          {/* envelope bar */}
+          <rect x={10.6} y={15.1} width={16.4} height={1.2} rx={0.6} fill="#0b1630" />
+          <rect x={10.6} y={15.1} width={16.4 * lvl} height={1.2} rx={0.6} fill="#ff9f43" />
+          <HeaderPins def={def} />
+          <PinLabels def={def} side="top" />
+        </g>
+      );
+    }
     case "gait-leg": {
       const D = Math.PI / 180;
       const [th = 0, sh = 0, ft = 0, ph = NaN] = L.pose ?? [];
@@ -582,6 +626,25 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
             <line x1={knee.x} y1={knee.y} x2={ank.x} y2={ank.y} stroke="#c9d4e6" strokeWidth={4.8} />
             <path d={`M${heel.x} ${heel.y} L${ank.x} ${ank.y} L${toe.x} ${toe.y} Z`} stroke="#c9d4e6" strokeWidth={2.6} strokeLinejoin="round" fill="#c9d4e6" />
           </g>
+          {/* muscle activity: quadriceps / hamstrings on the thigh, tibialis anterior / calf on the shank */}
+          {(() => {
+            const [q = 0, hm = 0, ta = 0, gs = 0] = L.levels ?? [];
+            const muscle = (j: { x: number; y: number }, ang: number, len: number, f: number, side: number, rx: number, ry: number, a: number, key: string) => {
+              const d = { x: Math.sin(ang * D), y: Math.cos(ang * D) };
+              const n = { x: Math.cos(ang * D), y: -Math.sin(ang * D) };
+              const cx = j.x + d.x * len * f + n.x * side;
+              const cy = j.y + d.y * len * f + n.y * side;
+              return <ellipse key={key} cx={cx} cy={cy} rx={rx} ry={ry} transform={`rotate(${-ang} ${cx} ${cy})`} fill="#ff7a3c" opacity={Math.min(0.95, 0.1 + a * 1.9)} />;
+            };
+            return (
+              <g>
+                {muscle(hip, th, LT, 0.5, 2.2, 1.5, 8.5, q, "q")}
+                {muscle(hip, th, LT, 0.55, -2.2, 1.4, 8, hm, "h")}
+                {muscle(knee, sh, LS, 0.42, 1.6, 1.1, 7, ta, "t")}
+                {muscle(knee, sh, LS, 0.3, -1.9, 1.5, 6.5, gs, "g")}
+              </g>
+            );
+          })()}
           {[hip, knee, ank].map((j, i) => (
             <circle key={i} cx={j.x} cy={j.y} r={1.5} fill="#0b2552" stroke="#7dd3fc" strokeWidth={0.4} />
           ))}

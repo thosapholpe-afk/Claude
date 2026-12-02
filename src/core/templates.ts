@@ -1033,10 +1033,10 @@ while True:
 
   {
     id: "legpod-hub",
-    name: "LegPod gait hub (3 × MPU6050)",
-    thai: "วัดมุมเข่า/ข้อเท้าด้วย IMU 3 จุดบนขา (ESP32-S3)",
+    name: "LegPod gait hub (3 × MPU6050 + 4 × EMG)",
+    thai: "วัดมุมเข่า/ข้อเท้าด้วย IMU 3 จุด + EMG 4 มัดกล้ามเนื้อ (ESP32-S3)",
     description:
-      "Smart-rehab gait pod for one leg: THIGH MPU6050 on I²C bus 0 (GPIO5/6), SHANK (0x68) and FOOT (0x69) on bus 1 (GPIO1/2) through a 1 m cable. 100 Hz complementary filter, 3 s standing calibration, CSV t_ms,thigh,shank,foot,knee,ankle. The walking leg stands for 4 s, then walks.",
+      "Smart-rehab gait pod for one leg: THIGH MPU6050 on I²C bus 0 (GPIO5/6), SHANK (0x68) and FOOT (0x69) on bus 1 (GPIO1/2) through a 1 m cable, plus EMG envelopes of quadriceps, hamstrings, tibialis anterior and calf on ADC1 (GPIO9/8/7/4). 100 Hz complementary filter, 3 s standing calibration, CSV t_ms,thigh,shank,foot,knee,ankle,quad,ham,ta,gas. The walking leg stands for 4 s, then walks.",
     icon: "cpu",
     boards: ["esp32-s3-devkitc"],
     parts: [
@@ -1044,6 +1044,10 @@ while True:
       { id: "THIGH", type: "mpu6050", label: "THIGH", dx: -26, dy: -34, props: { segment: "thigh", mount: "lateral", tilt: 4 } },
       { id: "SHANK", type: "mpu6050", label: "SHANK", dx: -40, dy: 34, rot: 180, props: { segment: "shank", mount: "front", tilt: -3 } },
       { id: "FOOT", type: "mpu6050", label: "FOOT", dx: -10, dy: 34, rot: 180, props: { segment: "foot", mount: "top", tilt: 6 } },
+      { id: "QUAD", type: "emg", label: "QUAD", dx: -75, dy: -69, props: { muscle: "quad" } },
+      { id: "HAM", type: "emg", label: "HAM", dx: -33, dy: -69, props: { muscle: "ham" } },
+      { id: "TA", type: "emg", label: "TA", dx: 9, dy: -69, props: { muscle: "ta" } },
+      { id: "GAS", type: "emg", label: "GAS", dx: 51, dy: -69, props: { muscle: "gas" } },
     ],
     wiring: [
       ["THIGH.VCC", "board.t1"],
@@ -1060,6 +1064,18 @@ while True:
       ["FOOT.SDA", "SHANK.SDA"],
       ["FOOT.SCL", "SHANK.SCL"],
       ["FOOT.AD0", "FOOT.VCC"],
+      ["QUAD.VCC", "board.t2"],
+      ["QUAD.GND", "board.t22"],
+      ["HAM.VCC", "QUAD.VCC"],
+      ["HAM.GND", "QUAD.GND"],
+      ["TA.VCC", "HAM.VCC"],
+      ["TA.GND", "HAM.GND"],
+      ["GAS.VCC", "TA.VCC"],
+      ["GAS.GND", "TA.GND"],
+      ["QUAD.ENV", "board.t15"],
+      ["HAM.ENV", "board.t12"],
+      ["TA.ENV", "board.t7"],
+      ["GAS.ENV", "board.t4"],
     ],
     code: { arduino: () => LEGPOD_CODE },
   },
@@ -1522,7 +1538,7 @@ void loop() {
 }
 `;
 
-const LEGPOD_CODE = `// LegPod Hub - gait angles from 3 x MPU6050 on one leg (THIGH hub, SHANK pod, FOOT pod)
+const LEGPOD_CODE = `// LegPod Hub - gait angles from 3 x MPU6050 and muscle activity from 4 x EMG on one leg
 // Smart Rehabilitation Station
 //
 // Board: XIAO ESP32-S3. Simulated on an ESP32-S3-DevKitC: same chip, same GPIO numbers,
@@ -1530,11 +1546,15 @@ const LEGPOD_CODE = `// LegPod Hub - gait angles from 3 x MPU6050 on one leg (TH
 //   I2C bus 0 (Wire) : SDA GPIO5 (XIAO D4), SCL GPIO6 (XIAO D5) -> THIGH MPU 0x68
 //   I2C bus 1 (Wire1): SDA GPIO1 (XIAO D0), SCL GPIO2 (XIAO D1) -> SHANK MPU 0x68 (AD0 = GND)
 //                                                               -> FOOT  MPU 0x69 (AD0 = 3V3)
-// Serial 115200, CSV: t_ms,thigh,shank,foot,knee,ankle   (degrees)
-//   segment angle: + when its lower end swings forward (foot: toes up)
+//   EMG envelopes (MyoWare 2.0 type, ENV output) on ADC1:
+//     quadriceps GPIO9 (XIAO D10), hamstrings GPIO8 (D9), tibialis anterior GPIO7 (D8), calf GPIO4 (D3)
+// Serial 115200, CSV: t_ms,thigh,shank,foot,knee,ankle,quad,ham,ta,gas
+//   angles in degrees; segment angle + when its lower end swings forward (foot: toes up)
 //   knee  = thigh - shank   (flexion +)
 //   ankle = shank - foot    (plantarflexion +, dorsiflexion -)
-// Stand still for the first 3 s: every pod's gyro bias and standing angle are calibrated.
+//   quad,ham,ta,gas = EMG envelope above the resting level, in mV
+// Stand still and relaxed for the first 3 s: every pod's gyro bias and standing angle,
+// and every muscle's resting EMG level are calibrated.
 
 #include <Wire.h>
 
@@ -1563,6 +1583,13 @@ String NAME[3] = {"THIGH", "SHANK", "FOOT"};
 const int BUS[3] = {0, 1, 1};
 const int ADDR[3] = {0x68, 0x68, 0x69};
 const int MOUNT[3] = {LATERAL, FRONT, TOP};
+
+// EMG: quadriceps, hamstrings, tibialis anterior, calf (gastrocnemius)
+const int M = 4;
+const int EMG_PIN[4] = {9, 8, 7, 4};    // XIAO D10, D9, D8, D3 (all ADC1, usable with Wi-Fi on)
+String EMG_NAME[4] = {"quad", "ham", "ta", "gas"};
+float emgRest[4];                       // resting envelope (mV) from calibration
+float emg[4];                           // envelope above rest (mV)
 
 const float ACC_LSB = 4096.0;           // +-8 g  (heel strike can exceed 2 g)
 const float GYR_LSB = 32.8;             // +-1000 deg/s
@@ -1633,6 +1660,8 @@ void calibrate() {
   float sumA[3] = {0, 0, 0};
   float sumG[3] = {0, 0, 0};
   int n[3] = {0, 0, 0};
+  float sumE[4] = {0, 0, 0, 0};
+  int nE = 0;
   unsigned long start = millis();
   while (millis() - start < CAL_MS) {
     for (int i = 0; i < N; i++) {
@@ -1642,8 +1671,22 @@ void calibrate() {
         n[i]++;
       }
     }
+    for (int k = 0; k < M; k++) sumE[k] += analogReadMilliVolts(EMG_PIN[k]);
+    nE++;
     delay(10);
   }
+  for (int k = 0; k < M; k++) {
+    emgRest[k] = sumE[k] / nE;
+    emg[k] = 0;
+  }
+  Serial.print("# EMG rest (mV):");
+  for (int k = 0; k < M; k++) {
+    Serial.print(" ");
+    Serial.print(EMG_NAME[k]);
+    Serial.print(" ");
+    Serial.print(emgRest[k], 0);
+  }
+  Serial.println();
   for (int i = 0; i < N; i++) {
     offset[i] = n[i] > 0 ? sumA[i] / n[i] : 0;
     bias[i] = n[i] > 0 ? sumG[i] / n[i] : 0;
@@ -1671,7 +1714,7 @@ void setup() {
     Serial.println(ADDR[i], HEX);
   }
   calibrate();
-  Serial.println("t_ms,thigh,shank,foot,knee,ankle");
+  Serial.println("t_ms,thigh,shank,foot,knee,ankle,quad,ham,ta,gas");
   lastUs = micros();
   nextUs = lastUs + PERIOD_US;
 }
@@ -1696,6 +1739,13 @@ void loop() {
   float knee = angle[0] - angle[1];
   float ankle = angle[1] - angle[2];
 
+  // EMG: the sensor already smooths the envelope; subtract the resting level, light extra smoothing
+  for (int k = 0; k < M; k++) {
+    float mv = analogReadMilliVolts(EMG_PIN[k]) - emgRest[k];
+    if (mv < 0) mv = 0;
+    emg[k] = 0.6 * emg[k] + 0.4 * mv;
+  }
+
   Serial.print(millis());
   Serial.print(',');
   Serial.print(angle[0], 1);
@@ -1706,6 +1756,11 @@ void loop() {
   Serial.print(',');
   Serial.print(knee, 1);
   Serial.print(',');
-  Serial.println(ankle, 1);
+  Serial.print(ankle, 1);
+  for (int k = 0; k < M; k++) {
+    Serial.print(',');
+    Serial.print((int)emg[k]);
+  }
+  Serial.println();
 }
 `;

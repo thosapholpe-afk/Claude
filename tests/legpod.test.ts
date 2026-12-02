@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultScenarioState } from "../src/core/env";
-import { gaitParams, gaitPose, imuSample } from "../src/core/gait";
+import { gaitParams, gaitPose, imuSample, muscleActivation } from "../src/core/gait";
 import { SimEngine } from "../src/core/sim";
 import { instantiateTemplate, TEMPLATES } from "../src/core/templates";
 
@@ -30,6 +30,28 @@ describe("gait model", () => {
     expect(Math.min(...ankles)).toBeLessThan(-8);
   });
 
+  it("fires each muscle in its part of the gait cycle", () => {
+    const g = gaitParams({ stand: 0 });
+    const peakPhase = (m: "quad" | "ham" | "ta" | "gas") => {
+      let best = 0;
+      let at = 0;
+      for (let p = 0; p < 1; p += 0.005) {
+        const a = muscleActivation(5 * (120 / g.cadence) + p * (120 / g.cadence), g, m);
+        if (a > best) [best, at] = [a, p];
+      }
+      return { best, at };
+    };
+    expect(peakPhase("gas").at).toBeGreaterThan(0.3); // push-off in late stance
+    expect(peakPhase("gas").at).toBeLessThan(0.55);
+    expect(peakPhase("quad").at).toBeLessThan(0.15); // loading response
+    expect(peakPhase("ham").at).toBeGreaterThan(0.85); // terminal swing
+    // after knee surgery: weaker quadriceps, hamstrings working through mid-stance
+    const post = gaitParams({ stand: 0, muscles: "postop" });
+    const T = 120 / g.cadence;
+    expect(muscleActivation(5 * T + 0.07 * T, post, "quad")).toBeLessThan(muscleActivation(5 * T + 0.07 * T, g, "quad") * 0.6);
+    expect(muscleActivation(5 * T + 0.25 * T, post, "ham")).toBeGreaterThan(muscleActivation(5 * T + 0.25 * T, g, "ham") + 0.12);
+  });
+
   it("an IMU at rest reads 1 g along the limb and no rotation", () => {
     const s = imuSample(1, gaitParams({}), { segment: "thigh", mount: "lateral", leg: "right", tilt: 0, seed: 1 });
     expect(s.ay).toBeCloseTo(1, 1);
@@ -41,7 +63,7 @@ describe("gait model", () => {
 });
 
 describe("LegPod hub template", () => {
-  it("finds all three MPU6050s on two I²C buses and tracks knee and ankle angles", async () => {
+  it("finds all three MPU6050s on two I²C buses, tracks knee and ankle angles and the four EMGs", async () => {
     const t = TEMPLATES.find((x) => x.id === "legpod-hub")!;
     const inst = instantiateTemplate(t, "esp32-s3-devkitc", "arduino");
     expect(inst.log).toEqual([]);
@@ -61,14 +83,15 @@ describe("LegPod hub template", () => {
     expect(text).toContain("THIGH found at 0x68");
     expect(text).toContain("SHANK found at 0x68");
     expect(text).toContain("FOOT found at 0x69");
-    expect(text).toContain("t_ms,thigh,shank,foot,knee,ankle");
+    expect(text).toContain("t_ms,thigh,shank,foot,knee,ankle,quad,ham,ta,gas");
+    expect(text).toMatch(/# EMG rest \(mV\): quad \d+ ham \d+ ta \d+ gas \d+/);
     // calibration removes each pod's mounting tilt (4°, -3°, 6° in the template)
     expect(text).toMatch(/THIGH standing angle 4\.\d+ deg/);
 
     const rows = lines
       .filter((l) => /^\d+,-?\d/.test(l.text))
       .map((l) => l.text.split(",").map(Number))
-      .filter((r) => r.length === 6);
+      .filter((r) => r.length === 10);
     expect(rows.length).toBeGreaterThan(300);
     // ~100 Hz
     const span = rows[rows.length - 1][0] - rows[0][0];
@@ -109,6 +132,15 @@ describe("LegPod hub template", () => {
     expect(rms).toBeLessThan(5);
     expect(kMax).toBeGreaterThan(45);
     expect(kMin).toBeLessThan(15);
+
+    // EMG: quiet while standing, bursts while walking; the calf peaks in late stance
+    const standing = rows.filter((r) => r[0] > 3200 && r[0] < 3900);
+    for (let k = 6; k < 10; k++) expect(Math.max(...standing.map((r) => r[k]))).toBeLessThan(60);
+    const walking = rows.filter((r) => r[0] > 6000);
+    for (let k = 6; k < 10; k++) expect(Math.max(...walking.map((r) => r[k]))).toBeGreaterThan(400);
+    const T = 120 / g.cadence;
+    const calfPeaks = walking.filter((r) => r[9] > 0.8 * Math.max(...walking.map((x) => x[9]))).map((r) => ((r[0] / 1000 - g.stand) / T) % 1);
+    for (const ph of calfPeaks) expect(ph > 0.3 && ph < 0.6).toBe(true);
   }, 120000);
 });
 

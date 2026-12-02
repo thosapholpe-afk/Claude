@@ -1,6 +1,6 @@
 import type { BoardDef, Cap, CustomSensorDef, EnvKey, PartCategory, PartInstance, PartPin, PinRole, PropSpec } from "./types";
 import { type EnvState, vibAccel, vnoise } from "./env";
-import { gaitParams, gaitPose, segmentAngle, type Segment } from "./gait";
+import { emgCarrier, gaitParams, gaitPose, MUSCLE_NAME, muscleActivation, segmentAngle, type Muscle, type Segment } from "./gait";
 
 /** Live visual / measured state a part exposes after each solve. */
 export interface PartLive {
@@ -28,6 +28,8 @@ export interface PartLive {
   leds?: boolean[];
   /** Walking leg: thigh, shank, foot angles (°) and gait phase (NaN while standing). */
   pose?: number[];
+  /** Walking leg: quadriceps, hamstrings, tibialis anterior, calf activation (0..1 of MVC). */
+  levels?: number[];
 }
 
 /** Context handed to a part while the solver builds the conductance matrix. */
@@ -48,6 +50,8 @@ export interface StampCtx {
   input: Record<string, number | boolean>;
   mem: Record<string, number>;
   board: BoardDef;
+  /** The first part of a type anywhere on the canvas, wired or not (e.g. the walking leg a sensor is strapped to). */
+  find(type: string): { id: string; props: PartInstance["props"] } | undefined;
 }
 
 export interface PostCtx extends StampCtx {
@@ -61,8 +65,6 @@ export interface PostCtx extends StampCtx {
   lib: Record<string, unknown>;
   /** Another part wired to this pin (optionally of given types): its props, memory and library state. */
   peer(pin: string, types?: string[]): { id: string; type: string; props: PartInstance["props"]; mem: Record<string, number>; lib: Record<string, unknown> } | undefined;
-  /** The first part of a type anywhere on the canvas, wired or not (e.g. the walking leg an IMU is strapped to). */
-  find(type: string): { id: string; props: PartInstance["props"] } | undefined;
 }
 
 export interface PartDef {
@@ -810,18 +812,105 @@ export const PARTS: PartDef[] = [
       { key: "kneePeak", label: "Peak knee flexion", type: "number", default: 60, min: 10, max: 75, step: 1, unit: "°" },
       { key: "stand", label: "Stand still first", type: "number", default: 4, min: 0, max: 30, step: 0.5, unit: "s" },
       { key: "pattern", label: "Activity", type: "select", default: "walk", options: [{ value: "walk", label: "Walk" }, { value: "stand", label: "Stand still" }] },
+      {
+        key: "muscles",
+        label: "Muscle pattern",
+        type: "select",
+        default: "normal",
+        options: [
+          { value: "normal", label: "Normal" },
+          { value: "postop", label: "After knee surgery: weak quadriceps, hamstrings co-contract" },
+        ],
+      },
     ],
     keywords: ["gait", "leg", "walking", "rehab", "knee", "ankle", "การเดิน", "ขา", "เข่า", "ข้อเท้า", "กายภาพ"],
     post: (c) => {
-      const pose = gaitPose(c.t, gaitParams(c.props));
+      const g = gaitParams(c.props);
+      const pose = gaitPose(c.t, g);
       const stance = pose.walking && pose.phase < 0.6;
       return {
         on: pose.walking,
         pose: [pose.thigh, pose.shank, pose.foot, pose.phase],
+        levels: (["quad", "ham", "ta", "gas"] as Muscle[]).map((m) => muscleActivation(c.t, g, m)),
         angle: pose.knee,
         reading: pose.knee,
         readingUnit: "° knee",
         text: [pose.walking ? (stance ? "stance" : "swing") : "standing", `knee ${pose.knee.toFixed(0)}°`, `ankle ${pose.ankle.toFixed(0)}°`],
+      };
+    },
+  },
+  {
+    type: "emg",
+    name: "Muscle sensor EMG (MyoWare 2.0 type)",
+    category: "sensor",
+    description:
+      "Surface-EMG muscle sensor, 3.3–5 V. ENV is the smoothed envelope (read it with analogRead / analogReadMilliVolts, ≈2.6 V at maximal contraction with the gain at 1), RAW the amplified EMG around ½ VCC, RECT the rectified EMG. Pick the muscle it sits on; with a Walking leg on the canvas it follows the gait cycle.",
+    w: 37.6,
+    h: 20.8,
+    h3: 6,
+    pins: [
+      pin("VCC", "+", 13.72, 19.3, "vcc"),
+      pin("GND", "−", 16.26, 19.3, "gnd"),
+      pin("ENV", "ENV", 18.8, 19.3, "analog", "adc"),
+      pin("RAW", "RAW", 21.34, 19.3, "analog", "adc"),
+      pin("RECT", "RECT", 23.88, 19.3, "analog", "adc"),
+    ],
+    props: [
+      {
+        key: "muscle",
+        label: "Muscle",
+        type: "select",
+        default: "quad",
+        options: [
+          { value: "quad", label: "Quadriceps (vastus lateralis)" },
+          { value: "ham", label: "Hamstrings (biceps femoris)" },
+          { value: "ta", label: "Tibialis anterior (front of shin)" },
+          { value: "gas", label: "Calf (gastrocnemius)" },
+          { value: "none", label: "None (electrodes on a relaxed spot)" },
+        ],
+      },
+      { key: "leg", label: "Leg", type: "select", default: "right", options: [{ value: "right", label: "Right" }, { value: "left", label: "Left" }] },
+      { key: "gain", label: "ENV gain", type: "range", default: 1, min: 0.2, max: 3, step: 0.05, live: true },
+    ],
+    supplyMin: 2.9,
+    keywords: ["emg", "muscle", "myoware", "semg", "electromyography", "กล้ามเนื้อ", "อีเอ็มจี", "quadriceps", "hamstrings", "calf", "tibialis"],
+    stamp: (c) => {
+      c.R(c.n("VCC"), c.n("GND"), 3_300);
+      const vcc = c.supply("VCC", "GND");
+      const gnd = c.n("GND");
+      if (vcc < 2.8) {
+        c.V(c.n("ENV"), gnd, 0, 1000);
+        c.V(c.n("RAW"), gnd, 0, 1000);
+        c.V(c.n("RECT"), gnd, 0, 1000);
+        return;
+      }
+      const m = String(c.props.muscle ?? "quad") as Muscle;
+      const side = c.props.leg === "left" ? "left" : "right";
+      const a = muscleActivation(c.t, gaitParams(c.find("gait-leg")?.props), m, side);
+      const seed = ["none", "quad", "ham", "ta", "gas"].indexOf(m) * 3.1 + (side === "left" ? 1.3 : 0);
+      const k = vcc / 3.3;
+      const carrier = emgCarrier(c.t, seed);
+      const raw = clamp(vcc / 2 + (a * 1.0 + 0.004) * carrier * k, 0, vcc);
+      const gain = Number(c.input.gain ?? c.props.gain ?? 1);
+      const env = clamp((a * 2.6 * gain + 0.012 + 0.03 * a * Math.abs(emgCarrier(c.t * 0.07, seed + 9))) * k, 0, vcc - 0.05);
+      c.mem.a = a;
+      c.V(c.n("ENV"), gnd, env, 100);
+      c.V(c.n("RAW"), gnd, raw, 100);
+      c.V(c.n("RECT"), gnd, Math.abs(raw - vcc / 2), 100);
+    },
+    post: (c) => {
+      const powered = c.supply("VCC", "GND") > 2.8;
+      const a = powered ? c.mem.a ?? 0 : 0;
+      const m = String(c.props.muscle ?? "quad") as Muscle;
+      return {
+        powered,
+        indicator: a > 0.12,
+        brightness: Math.min(1, a * 2.2),
+        reading: Math.round(a * 1000) / 10,
+        readingUnit: "% MVC",
+        outV: c.v(c.n("ENV")) - c.v(c.n("GND")),
+        text: [MUSCLE_NAME[m] ?? m],
+        warn: powered && m !== "none" && !c.find("gait-leg") ? "No Walking leg on the canvas — following the default gait" : undefined,
       };
     },
   },

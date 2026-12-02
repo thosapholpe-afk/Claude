@@ -1768,13 +1768,22 @@ function GaitLegModel({ inst }: { inst: PartInstance }) {
   const thigh = useRef<THREE.Group>(null);
   const shank = useRef<THREE.Group>(null);
   const foot = useRef<THREE.Group>(null);
+  const mus = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
   useFrame(() => {
     const [th = 0, sh = 0, ft = 0] = L?.pose ?? [];
     const r = THREE.MathUtils.degToRad;
     if (thigh.current) thigh.current.rotation.z = r(th);
     if (shank.current) shank.current.rotation.z = r(sh - th);
     if (foot.current) foot.current.rotation.z = r(ft - sh);
+    (L?.levels ?? []).forEach((a, i) => {
+      const m = mus.current[i];
+      if (m) {
+        m.emissiveIntensity = Math.min(3, a * 6);
+        m.opacity = Math.min(0.95, 0.25 + a * 1.6);
+      }
+    });
   });
+  const muscle = (i: number) => <meshStandardMaterial ref={(m) => void (mus.current[i] = m)} color="#ff7a3c" emissive="#ff5a1f" emissiveIntensity={0} transparent opacity={0.3} roughness={0.5} />;
   const skin = <meshStandardMaterial color="#c9d4e6" roughness={0.6} metalness={0.05} />;
   const pod = (w: number, h: number, d: number) => (
     <>
@@ -1806,6 +1815,15 @@ function GaitLegModel({ inst }: { inst: PartInstance }) {
           <cylinderGeometry args={[5.2, 4.2, LT, 18]} />
           {skin}
         </mesh>
+        {/* quadriceps in front, hamstrings behind */}
+        <mesh position={[4.6, -LT * 0.5, 0]}>
+          <boxGeometry args={[1.6, LT * 0.55, 6]} />
+          {muscle(0)}
+        </mesh>
+        <mesh position={[-4.6, -LT * 0.55, 0]}>
+          <boxGeometry args={[1.6, LT * 0.5, 6]} />
+          {muscle(1)}
+        </mesh>
         {/* thigh hub on the lateral side */}
         <mesh position={[0, -LT * 0.55, 5.6]} castShadow>
           {pod(9, 13, 2.6)}
@@ -1818,6 +1836,15 @@ function GaitLegModel({ inst }: { inst: PartInstance }) {
           <mesh position={[0, -LS / 2, 0]} castShadow>
             <cylinderGeometry args={[3.8, 2.8, LS, 16]} />
             {skin}
+          </mesh>
+          {/* tibialis anterior beside the shin, calf behind */}
+          <mesh position={[3.2, -LS * 0.45, -2.6]}>
+            <boxGeometry args={[1.4, LS * 0.45, 2.4]} />
+            {muscle(2)}
+          </mesh>
+          <mesh position={[-4.2, -LS * 0.3, 0]}>
+            <boxGeometry args={[2, LS * 0.4, 5.6]} />
+            {muscle(3)}
           </mesh>
           {/* shank pod on the front of the shin */}
           <mesh position={[3.9, -LS * 0.42, 0]} castShadow>

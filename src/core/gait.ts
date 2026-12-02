@@ -23,9 +23,11 @@ export interface GaitParams {
   stand: number;
   /** "walk" or "stand" (stand still the whole time). */
   pattern: string;
+  /** Muscle pattern: "normal", or "postop" (quadriceps inhibited, hamstrings co-contract, calf compensates). */
+  muscles: string;
 }
 
-export const GAIT_DEFAULT: GaitParams = { cadence: 104, kneePeak: 60, stand: 4, pattern: "walk" };
+export const GAIT_DEFAULT: GaitParams = { cadence: 104, kneePeak: 60, stand: 4, pattern: "walk", muscles: "normal" };
 
 export function gaitParams(props?: Record<string, unknown>): GaitParams {
   const n = (k: keyof GaitParams, d: number) => {
@@ -37,6 +39,7 @@ export function gaitParams(props?: Record<string, unknown>): GaitParams {
     kneePeak: Math.max(5, Math.min(80, n("kneePeak", GAIT_DEFAULT.kneePeak))),
     stand: Math.max(0, n("stand", GAIT_DEFAULT.stand)),
     pattern: String(props?.pattern ?? GAIT_DEFAULT.pattern),
+    muscles: String(props?.muscles ?? GAIT_DEFAULT.muscles),
   };
 }
 
@@ -202,4 +205,63 @@ export function imuSample(t: number, g: GaitParams, o: ImuOptions): ImuSample {
     gz: dot(w, Zr) + 2.5 * hash(k + 6) + noise(0.12, 16),
     temp: 31 + 0.5 * hash(k + 7) + noise(0.05, 17),
   };
+}
+
+// ------------------------------------------------------------------ muscles (surface EMG)
+
+export type Muscle = "none" | "quad" | "ham" | "ta" | "gas";
+
+export const MUSCLE_NAME: Record<Muscle, string> = {
+  none: "relaxed",
+  quad: "quadriceps",
+  ham: "hamstrings",
+  ta: "tibialis anterior",
+  gas: "calf (gastrocnemius)",
+};
+
+/** Activation over the cycle as a fraction of maximum voluntary contraction (normal adult walking). */
+function cycleActivation(p: number, m: Muscle, postop: boolean) {
+  switch (m) {
+    case "quad": {
+      // loading response (knee extensors catch the body), small burst at pre-swing / terminal swing
+      const a = 0.36 * bump(p, 0.07, 0.055) + 0.08 * bump(p, 0.58, 0.04) + 0.12 * bump(p, 0.96, 0.035);
+      return postop ? a * 0.45 : a;
+    }
+    case "ham": {
+      // terminal swing (decelerate the shank) into early stance
+      const a = 0.32 * bump(p, 0.93, 0.055) + 0.1 * bump(p, 0.06, 0.05);
+      return postop ? a + 0.2 * bump(p, 0.25, 0.13) : a; // co-contraction holds the knee stiff in stance
+    }
+    case "ta":
+      // controls the foot at heel strike, lifts the toes through swing
+      return 0.34 * bump(p, 0.03, 0.045) + 0.24 * bump(p, 0.68, 0.07) + 0.1 * bump(p, 0.88, 0.06);
+    case "gas": {
+      // mid to terminal stance, push-off
+      const a = 0.48 * bump(p, 0.42, 0.085);
+      return postop ? a * 1.25 + 0.06 * bump(p, 0.2, 0.08) : a;
+    }
+    default:
+      return 0;
+  }
+}
+
+/** Muscle activation (0..1 of MVC) at time t; quiet standing keeps a little postural tone. */
+export function muscleActivation(t: number, g: GaitParams, m: Muscle, leg: "right" | "left" = "right") {
+  if (m === "none") return 0.01;
+  const rest = m === "gas" ? 0.04 : m === "ta" ? 0.025 : 0.02;
+  const T = 120 / g.cadence;
+  const tw = t - g.stand;
+  if (g.pattern === "stand" || tw <= 0) return rest;
+  const ramp = Math.min(1, tw / 1.0);
+  const amp = ramp * ramp * (3 - 2 * ramp);
+  const phase = (((tw / T + (leg === "left" ? 0.5 : 0)) % 1) + 1) % 1;
+  return rest + amp * cycleActivation(phase, m, g.muscles === "postop");
+}
+
+/** Band-limited (~20-450 Hz) surface EMG noise in [-1, 1], deterministic in t. */
+export function emgCarrier(t: number, seed: number) {
+  let s = 0;
+  const f = [61, 97, 143, 181, 227, 263, 311, 379];
+  for (let i = 0; i < f.length; i++) s += Math.sin(2 * Math.PI * f[i] * t + seed * (i + 1) * 1.7 + Math.sin(t * (3 + i) + seed) * 2.1);
+  return s / Math.sqrt(f.length * 0.5) / 2.2;
 }

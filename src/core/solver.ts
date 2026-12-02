@@ -57,6 +57,8 @@ export class CircuitSolver {
   diodeOn = new Map<string, boolean>();
   topoKey = "";
 
+  private curParts: PartInstance[] = [];
+
   solve(args: {
     board: BoardDef;
     parts: PartInstance[];
@@ -71,6 +73,7 @@ export class CircuitSolver {
     withPost: boolean;
   }): SolveResult {
     const { board, parts, topo, drives, env, t, dt, inputs, mems, lib } = args;
+    this.curParts = parts;
     const N = topo.count;
     if (this.prevV.length !== N) {
       this.prevV = new Float64Array(N);
@@ -308,10 +311,6 @@ export class CircuitSolver {
             }
             return undefined;
           },
-          find: (type) => {
-            const other = parts.find((x) => x.type === type);
-            return other ? { id: other.id, props: other.props } : undefined;
-          },
         };
         const out = def.post(ctx);
         live.set(inst.id, out);
@@ -365,6 +364,10 @@ export class CircuitSolver {
       input: inputs.get(inst.id) ?? {},
       mem,
       board,
+      find: (type) => {
+        const other = this.curParts.find((x) => x.type === type);
+        return other ? { id: other.id, props: other.props } : undefined;
+      },
     };
   }
 }
