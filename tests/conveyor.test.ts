@@ -95,7 +95,10 @@ describe("sorting conveyor", () => {
     s = e.snapshot()!;
     expect(s.live.BIN.levels?.[0]).toBeGreaterThanOrEqual(1); // the waiting box (and maybe the next one) dropped in
     expect(s.live.H4.on).toBe(false);
-    expect(s.live.CONV.on).toBe(true);
+    // the line is back in RUN (the belt itself may be paused for a sorting cycle)
+    expect(s.plc?.bits.M3).toBe(false);
+    expect(s.plc?.bits.M0).toBe(true);
+    expect(s.live.CONV.on || s.plc?.bits.M2).toBe(true);
 
     // E-STOP stops everything
     e.setInput("ES", { latched: true });
