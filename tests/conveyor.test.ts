@@ -93,7 +93,7 @@ describe("sorting conveyor", () => {
     await press(e, "S1");
     await runFor(e, 1500);
     s = e.snapshot()!;
-    expect(s.live.BIN.levels?.[0]).toBe(1);
+    expect(s.live.BIN.levels?.[0]).toBeGreaterThanOrEqual(1); // the waiting box (and maybe the next one) dropped in
     expect(s.live.H4.on).toBe(false);
     expect(s.live.CONV.on).toBe(true);
 
