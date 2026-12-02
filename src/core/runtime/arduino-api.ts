@@ -1,4 +1,5 @@
 import { STOP, type Hal } from "./hal";
+import { gaitParams, imuSample, type Mount, type Segment } from "../gait";
 
 /** Character value: behaves like an integer in arithmetic, prints as a character. */
 export class Char {
@@ -895,23 +896,171 @@ export function createArduinoGlobals(hal: Hal): Record<string, unknown> {
     }
   }
 
-  const Wire = {
-    begin: (sda?: unknown, scl?: unknown) => {
-      if (sda !== undefined && scl !== undefined) i2cPins = { sda: P(sda), scl: P(scl) };
-    },
-    setClock: () => undefined,
-    _addr: 0,
-    beginTransmission(addr: unknown) {
-      this._addr = toNum(addr);
-    },
-    write: () => 1,
-    endTransmission() {
-      return i2cDevices().some((d) => d.addr === this._addr) ? 0 : 2;
-    },
-    requestFrom: () => 0,
-    available: () => 0,
-    read: () => 0,
+  // ----------------------------------------------------------------- I²C buses (Wire, Wire1)
+  /** Register file of each MPU6050, by part id. */
+  const mpuRegs = new Map<string, { regs: Uint8Array; ptr: number }>();
+  const mpuState = (id: string) => {
+    let d = mpuRegs.get(id);
+    if (!d) {
+      d = { regs: new Uint8Array(128), ptr: 0 };
+      d.regs[0x6b] = 0x40; // PWR_MGMT_1: asleep after power-up
+      d.regs[0x75] = 0x68; // WHO_AM_I
+      mpuRegs.set(id, d);
+    }
+    return d;
   };
+  const mpuWrite = (d: { regs: Uint8Array }, reg: number, v: number) => {
+    if (reg === 0x75 || (reg >= 0x3b && reg <= 0x48)) return; // read-only
+    if (reg === 0x6b && v & 0x80) {
+      d.regs.fill(0);
+      d.regs[0x6b] = 0x40;
+      d.regs[0x75] = 0x68;
+      return;
+    }
+    d.regs[reg] = v & 0xff;
+  };
+  /** Latch a fresh sample into ACCEL_XOUT_H … GYRO_ZOUT_L for this read. */
+  const mpuSample = (dev: { id: string; props: Record<string, unknown>; addr: number }, d: { regs: Uint8Array }) => {
+    const put = (reg: number, v: number) => {
+      const x = Math.max(-32768, Math.min(32767, Math.round(v))) & 0xffff;
+      d.regs[reg] = x >> 8;
+      d.regs[reg + 1] = x & 0xff;
+    };
+    if (d.regs[0x6b] & 0x40) {
+      for (let r = 0x3b; r <= 0x48; r++) d.regs[r] = 0;
+      warnOnce(`mpusleep${dev.id}`, `MPU6050 at 0x${dev.addr.toString(16)} is asleep — write 0 to PWR_MGMT_1 (0x6B) first`);
+      return;
+    }
+    const leg = hal.findType("gait-leg");
+    const seg = String(dev.props.segment ?? "static") as Segment;
+    const s = imuSample(hal.nowMs() / 1000, gaitParams(leg?.props), {
+      segment: seg,
+      mount: String(dev.props.mount ?? "lateral") as Mount,
+      leg: dev.props.leg === "left" ? "left" : "right",
+      tilt: Number(dev.props.tilt ?? 0),
+      seed: dev.addr + dev.id.length * 0.37 + dev.id.charCodeAt(dev.id.length - 1) * 0.011,
+    });
+    const aLsb = 16384 / (1 << ((d.regs[0x1c] >> 3) & 3));
+    const gLsb = 131 / (1 << ((d.regs[0x1b] >> 3) & 3));
+    put(0x3b, s.ax * aLsb);
+    put(0x3d, s.ay * aLsb);
+    put(0x3f, s.az * aLsb);
+    put(0x41, (s.temp - 36.53) * 340);
+    put(0x43, s.gx * gLsb);
+    put(0x45, s.gy * gLsb);
+    put(0x47, s.gz * gLsb);
+  };
+
+  class TwoWire {
+    bus: number;
+    sda?: string;
+    scl?: string;
+    clock = 100_000;
+    private txAddr = -1;
+    private tx: number[] = [];
+    private rx: number[] = [];
+    constructor(bus: unknown = 0) {
+      this.bus = toNum(bus);
+    }
+    begin(sda?: unknown, scl?: unknown, freq?: unknown) {
+      if (sda !== undefined && scl !== undefined && toNum(sda) >= 0 && toNum(scl) >= 0) {
+        this.sda = P(sda);
+        this.scl = P(scl);
+      }
+      if (freq !== undefined) this.clock = toNum(freq);
+      if (this.bus === 0) i2cPins = { sda: this.sda, scl: this.scl };
+      if (this.bus !== 0 && !this.sda) warnOnce(`wire${this.bus}`, `Wire${this.bus}.begin() needs its pins on this board, e.g. Wire${this.bus}.begin(SDA_PIN, SCL_PIN, 100000)`);
+      return true;
+    }
+    end() {}
+    setClock(hz: unknown) {
+      this.clock = toNum(hz);
+    }
+    getClock() {
+      return this.clock;
+    }
+    setTimeOut() {}
+    setTimeout() {}
+    /** Everything answering on this bus: the library-driven devices plus raw-register IMUs. */
+    private devices() {
+      if (this.bus !== 0 && !this.sda) return [];
+      const sda = this.sda;
+      const scl = this.scl;
+      const out: { id: string; type: string; props: Record<string, unknown>; addr: number }[] = [];
+      for (const d of hal.findI2CAll([...Object.keys(I2C_DEFAULT), "mpu6050"], sda, scl)) {
+        const addr = d.type === "mpu6050" ? (hal.partSupply(d.id, "AD0", "GND") > 1.5 ? 0x69 : 0x68) : parseInt(String(d.props.address ?? I2C_DEFAULT[d.type]), 16);
+        out.push({ ...d, addr });
+      }
+      for (let i = 0; i < out.length; i++)
+        for (let j = i + 1; j < out.length; j++)
+          if (out[i].addr === out[j].addr)
+            warnOnce(`i2cdup${this.bus}${out[i].addr}`, `Two devices answer at 0x${out[i].addr.toString(16)} on ${this.bus ? `Wire${this.bus}` : "Wire"} — give one MPU6050 its other address (AD0 to 3V3 → 0x69)`);
+      return out;
+    }
+    beginTransmission(addr: unknown) {
+      this.txAddr = toNum(addr) & 0x7f;
+      this.tx = [];
+    }
+    write(v: unknown, len?: unknown) {
+      if (typeof v === "string") {
+        for (const ch of v) this.tx.push(ch.charCodeAt(0) & 0xff);
+        return v.length;
+      }
+      if (v && typeof v === "object" && "length" in (v as object)) {
+        const arr = v as ArrayLike<number>;
+        const n = len === undefined ? arr.length : Math.min(arr.length, toNum(len));
+        for (let i = 0; i < n; i++) this.tx.push(toNum(arr[i]) & 0xff);
+        return n;
+      }
+      this.tx.push(toNum(v) & 0xff);
+      return 1;
+    }
+    endTransmission(_stop?: unknown) {
+      const addr = this.txAddr;
+      const bytes = this.tx;
+      this.txAddr = -1;
+      this.tx = [];
+      const dev = this.devices().find((d) => d.addr === addr);
+      if (!dev) return 2; // address NACK
+      if (dev.type === "mpu6050" && bytes.length) {
+        const st = mpuState(dev.id);
+        st.ptr = bytes[0] & 0x7f;
+        for (let i = 1; i < bytes.length; i++) {
+          mpuWrite(st, st.ptr, bytes[i]);
+          st.ptr = (st.ptr + 1) & 0x7f;
+        }
+      }
+      return 0;
+    }
+    requestFrom(addr: unknown, qty: unknown, _stop?: unknown) {
+      const a = toNum(addr) & 0x7f;
+      const n = Math.max(0, Math.min(128, toNum(qty)));
+      this.rx = [];
+      const dev = this.devices().find((d) => d.addr === a);
+      if (!dev) return 0;
+      if (dev.type === "mpu6050") {
+        const st = mpuState(dev.id);
+        if (st.ptr <= 0x48 && st.ptr + n > 0x3b) mpuSample(dev, st);
+        for (let i = 0; i < n; i++) {
+          this.rx.push(st.regs[st.ptr]);
+          st.ptr = (st.ptr + 1) & 0x7f;
+        }
+      } else for (let i = 0; i < n; i++) this.rx.push(0);
+      return n;
+    }
+    available() {
+      return this.rx.length;
+    }
+    read() {
+      return this.rx.length ? this.rx.shift()! : -1;
+    }
+    peek() {
+      return this.rx.length ? this.rx[0] : -1;
+    }
+    flush() {}
+  }
+  const Wire = new TwoWire(0);
+  const Wire1 = new TwoWire(1);
 
   const analogReadCounts = (pinId: string) => {
     const v = hal.readVolts(pinId);
@@ -1193,6 +1342,8 @@ export function createArduinoGlobals(hal: Hal): Record<string, unknown> {
     Serial1: truthySerial,
     Serial2: truthySerial,
     Wire,
+    Wire1,
+    TwoWire,
     WiFi,
     WiFiClient,
     WiFiClientSecure,

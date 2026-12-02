@@ -1762,6 +1762,83 @@ function StepperModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
   );
 }
 
+/** Walking leg: thigh → shank → foot chain posed from the gait model, with the three pods on it. */
+function GaitLegModel({ inst }: { inst: PartInstance }) {
+  const L = useLive(inst.id);
+  const thigh = useRef<THREE.Group>(null);
+  const shank = useRef<THREE.Group>(null);
+  const foot = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const [th = 0, sh = 0, ft = 0] = L?.pose ?? [];
+    const r = THREE.MathUtils.degToRad;
+    if (thigh.current) thigh.current.rotation.z = r(th);
+    if (shank.current) shank.current.rotation.z = r(sh - th);
+    if (foot.current) foot.current.rotation.z = r(ft - sh);
+  });
+  const skin = <meshStandardMaterial color="#c9d4e6" roughness={0.6} metalness={0.05} />;
+  const pod = (w: number, h: number, d: number) => (
+    <>
+      <boxGeometry args={[w, h, d]} />
+      <meshStandardMaterial color="#1d6ff2" roughness={0.45} metalness={0.2} />
+    </>
+  );
+  const LT = 42;
+  const LS = 41;
+  const hipY = LT + LS + 8;
+  const z = 48;
+  return (
+    <group>
+      {/* floor plate and a post holding the pelvis */}
+      <mesh position={[35, 1, z]} receiveShadow>
+        <boxGeometry args={[66, 2, 40]} />
+        <meshStandardMaterial color="#33476e" roughness={0.8} />
+      </mesh>
+      <mesh position={[14, hipY / 2 + 1, z - 14]} castShadow>
+        <cylinderGeometry args={[1.6, 1.6, hipY, 12]} />
+        <meshStandardMaterial color="#8b949c" metalness={0.8} roughness={0.3} />
+      </mesh>
+      <mesh position={[30, hipY + 4, z - 6]} castShadow>
+        <boxGeometry args={[18, 9, 20]} />
+        <meshStandardMaterial color="#33476e" roughness={0.6} />
+      </mesh>
+      <group ref={thigh} position={[30, hipY, z]}>
+        <mesh position={[0, -LT / 2, 0]} castShadow>
+          <cylinderGeometry args={[5.2, 4.2, LT, 18]} />
+          {skin}
+        </mesh>
+        {/* thigh hub on the lateral side */}
+        <mesh position={[0, -LT * 0.55, 5.6]} castShadow>
+          {pod(9, 13, 2.6)}
+        </mesh>
+        <group ref={shank} position={[0, -LT, 0]}>
+          <mesh castShadow>
+            <sphereGeometry args={[4.4, 16, 12]} />
+            {skin}
+          </mesh>
+          <mesh position={[0, -LS / 2, 0]} castShadow>
+            <cylinderGeometry args={[3.8, 2.8, LS, 16]} />
+            {skin}
+          </mesh>
+          {/* shank pod on the front of the shin */}
+          <mesh position={[3.9, -LS * 0.42, 0]} castShadow>
+            {pod(2.2, 7, 6)}
+          </mesh>
+          <group ref={foot} position={[0, -LS, 0]}>
+            <mesh position={[5, -3.2, 0]} castShadow>
+              <boxGeometry args={[19, 4.4, 8]} />
+              {skin}
+            </mesh>
+            {/* foot pod on top of the foot */}
+            <mesh position={[6.5, -0.4, 0]} castShadow>
+              {pod(6, 2.2, 5)}
+            </mesh>
+          </group>
+        </group>
+      </group>
+    </group>
+  );
+}
+
 function PendulumRigModel({ inst }: { inst: PartInstance }) {
   const L = useLive(inst.id);
   const cart = useRef<THREE.Group>(null);
@@ -1862,6 +1939,8 @@ export function PartModel({ inst, def }: { inst: PartInstance; def: PartDef }) {
       return <StepperModel inst={inst} def={def} />;
     case "pendulum-rig":
       return <PendulumRigModel inst={inst} />;
+    case "gait-leg":
+      return <GaitLegModel inst={inst} />;
     case "valve52":
     case "valve52d":
       return <ValveModel inst={inst} def={def} />;

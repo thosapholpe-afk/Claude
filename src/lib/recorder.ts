@@ -18,6 +18,8 @@ class Recorder {
   version = 0;
   private listeners = new Set<() => void>();
   private lastVibT = 0;
+  /** Column names from the last CSV header line on serial. */
+  private csvHeader: string[] | null = null;
   private lastFrameT = -1;
 
   constructor() {
@@ -114,10 +116,24 @@ class Recorder {
         changed = true;
         continue;
       }
+      // a CSV header line ("t_ms,thigh,shank") names the columns of the rows after it
+      if (/^[A-Za-z_][\w ]*(\s*[,;\t]\s*[A-Za-z_][\w ]*)+$/.test(text)) {
+        this.csvHeader = text.split(/\s*[,;\t]\s*/);
+        continue;
+      }
       const nums = text.split(/[\s,;\t]+/).filter(Boolean);
-      if (nums.length && nums.length <= 8 && nums.every((n) => /^-?\d+(?:\.\d+)?$/.test(n))) {
-        nums.forEach((n, i) => this.push(`serial:value ${i + 1}`, `value ${i + 1}`, "", "serial", t, Number(n)));
-        changed = true;
+      if (nums.length && nums.every((n) => /^-?\d+(?:\.\d+)?$/.test(n))) {
+        const head = this.csvHeader?.length === nums.length ? this.csvHeader : null;
+        if (head) {
+          nums.forEach((n, i) => {
+            if (/^(t|t_?ms|t_?s|time|ms|millis|timestamp)$/i.test(head[i])) return; // the time column is the x axis already
+            this.push(`serial:${head[i]}`, head[i], "", "serial", t, Number(n));
+          });
+          changed = true;
+        } else if (nums.length <= 8) {
+          nums.forEach((n, i) => this.push(`serial:value ${i + 1}`, `value ${i + 1}`, "", "serial", t, Number(n)));
+          changed = true;
+        }
       }
     }
     if (changed) this.bump();

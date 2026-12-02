@@ -308,6 +308,10 @@ export class CircuitSolver {
             }
             return undefined;
           },
+          find: (type) => {
+            const other = parts.find((x) => x.type === type);
+            return other ? { id: other.id, props: other.props } : undefined;
+          },
         };
         const out = def.post(ctx);
         live.set(inst.id, out);

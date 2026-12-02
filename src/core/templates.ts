@@ -1031,6 +1031,39 @@ while True:
     },
   },
 
+  {
+    id: "legpod-hub",
+    name: "LegPod gait hub (3 × MPU6050)",
+    thai: "วัดมุมเข่า/ข้อเท้าด้วย IMU 3 จุดบนขา (ESP32-S3)",
+    description:
+      "Smart-rehab gait pod for one leg: THIGH MPU6050 on I²C bus 0 (GPIO5/6), SHANK (0x68) and FOOT (0x69) on bus 1 (GPIO1/2) through a 1 m cable. 100 Hz complementary filter, 3 s standing calibration, CSV t_ms,thigh,shank,foot,knee,ankle. The walking leg stands for 4 s, then walks.",
+    icon: "cpu",
+    boards: ["esp32-s3-devkitc"],
+    parts: [
+      { id: "LEG", type: "gait-leg", label: "LEG", dx: -147, dy: 2 },
+      { id: "THIGH", type: "mpu6050", label: "THIGH", dx: -26, dy: -34, props: { segment: "thigh", mount: "lateral", tilt: 4 } },
+      { id: "SHANK", type: "mpu6050", label: "SHANK", dx: -40, dy: 34, rot: 180, props: { segment: "shank", mount: "front", tilt: -3 } },
+      { id: "FOOT", type: "mpu6050", label: "FOOT", dx: -10, dy: 34, rot: 180, props: { segment: "foot", mount: "top", tilt: 6 } },
+    ],
+    wiring: [
+      ["THIGH.VCC", "board.t1"],
+      ["THIGH.GND", "board.t22"],
+      ["THIGH.SDA", "board.t5"],
+      ["THIGH.SCL", "board.t6"],
+      ["SHANK.VCC", "board.t2"],
+      ["SHANK.GND", "board.b1"],
+      ["SHANK.SDA", "board.b4"],
+      ["SHANK.SCL", "board.b5"],
+      ["SHANK.AD0", "SHANK.GND"],
+      ["FOOT.VCC", "SHANK.VCC"],
+      ["FOOT.GND", "SHANK.GND"],
+      ["FOOT.SDA", "SHANK.SDA"],
+      ["FOOT.SCL", "SHANK.SCL"],
+      ["FOOT.AD0", "FOOT.VCC"],
+    ],
+    code: { arduino: () => LEGPOD_CODE },
+  },
+
   // ------------------------------------------------------------------ PLC / industrial control
   {
     id: "pendulum-pid",
@@ -1486,5 +1519,193 @@ void loop() {
     }
   }
   stepper.runSpeed();
+}
+`;
+
+const LEGPOD_CODE = `// LegPod Hub - gait angles from 3 x MPU6050 on one leg (THIGH hub, SHANK pod, FOOT pod)
+// Smart Rehabilitation Station
+//
+// Board: XIAO ESP32-S3. Simulated on an ESP32-S3-DevKitC: same chip, same GPIO numbers,
+// so this sketch runs unchanged on the XIAO.
+//   I2C bus 0 (Wire) : SDA GPIO5 (XIAO D4), SCL GPIO6 (XIAO D5) -> THIGH MPU 0x68
+//   I2C bus 1 (Wire1): SDA GPIO1 (XIAO D0), SCL GPIO2 (XIAO D1) -> SHANK MPU 0x68 (AD0 = GND)
+//                                                               -> FOOT  MPU 0x69 (AD0 = 3V3)
+// Serial 115200, CSV: t_ms,thigh,shank,foot,knee,ankle   (degrees)
+//   segment angle: + when its lower end swings forward (foot: toes up)
+//   knee  = thigh - shank   (flexion +)
+//   ankle = shank - foot    (plantarflexion +, dorsiflexion -)
+// Stand still for the first 3 s: every pod's gyro bias and standing angle are calibrated.
+
+#include <Wire.h>
+
+const int SDA0 = 5;   // XIAO D4
+const int SCL0 = 6;   // XIAO D5
+const int SDA1 = 1;   // XIAO D0
+const int SCL1 = 2;   // XIAO D1
+
+const float ALPHA = 0.99;               // complementary filter: weight of the gyro
+const float GATE_G = 0.05;              // use gravity only while |a| is within 0.05 g of 1 g
+const unsigned long PERIOD_US = 10000;  // 100 Hz
+const unsigned long CAL_MS = 3000;      // stand still this long after power-up
+
+// How a pod is mounted decides which axes give its sagittal angle
+// (Y along the limb toward the hip = the arrow on the lid, Z out of the skin):
+//   LATERAL  side of the limb, Z sideways : angle = atan2(ax, ay),  rate = +gz
+//   FRONT    front of the shin, Z forward : angle = atan2(az, ay),  rate = -gx
+//   TOP      top of the foot, Z up        : angle = atan2(-ay, az), rate = -gx
+const int LATERAL = 0;
+const int FRONT = 1;
+const int TOP = 2;
+const int SIDE = 1;                     // right leg 1, left leg -1 (mirrors a LATERAL pod)
+
+const int N = 3;
+String NAME[3] = {"THIGH", "SHANK", "FOOT"};
+const int BUS[3] = {0, 1, 1};
+const int ADDR[3] = {0x68, 0x68, 0x69};
+const int MOUNT[3] = {LATERAL, FRONT, TOP};
+
+const float ACC_LSB = 4096.0;           // +-8 g  (heel strike can exceed 2 g)
+const float GYR_LSB = 32.8;             // +-1000 deg/s
+
+float ax, ay, az, gx, gy, gz;           // last reading of the pod being read (g, deg/s)
+float angle[3];                         // filtered segment angles (deg)
+float offset[3];                        // standing angle from calibration
+float bias[3];                          // gyro bias (deg/s)
+bool ok[3];
+unsigned long nextUs;
+unsigned long lastUs;
+
+void writeReg(TwoWire &bus, int addr, int reg, int val) {
+  bus.beginTransmission(addr);
+  bus.write(reg);
+  bus.write(val);
+  bus.endTransmission();
+}
+
+bool initMpu(TwoWire &bus, int addr) {
+  bus.beginTransmission(addr);
+  if (bus.endTransmission() != 0) return false;  // nobody answered
+  writeReg(bus, addr, 0x6B, 0x01);  // PWR_MGMT_1: wake up, PLL clock
+  writeReg(bus, addr, 0x1A, 0x03);  // CONFIG: low-pass ~44 Hz
+  writeReg(bus, addr, 0x1B, 0x10);  // GYRO_CONFIG: +-1000 deg/s
+  writeReg(bus, addr, 0x1C, 0x10);  // ACCEL_CONFIG: +-8 g
+  return true;
+}
+
+bool readRaw(TwoWire &bus, int addr) {
+  bus.beginTransmission(addr);
+  bus.write(0x3B);                  // ACCEL_XOUT_H
+  if (bus.endTransmission(false) != 0) return false;
+  if (bus.requestFrom(addr, 14) != 14) return false;
+  int16_t r[7];
+  for (int k = 0; k < 7; k++) {
+    int hi = bus.read();
+    int lo = bus.read();
+    r[k] = (int16_t)((hi << 8) | lo);
+  }
+  ax = r[0] / ACC_LSB;
+  ay = r[1] / ACC_LSB;
+  az = r[2] / ACC_LSB;
+  gx = r[4] / GYR_LSB;              // r[3] is the die temperature
+  gy = r[5] / GYR_LSB;
+  gz = r[6] / GYR_LSB;
+  return true;
+}
+
+bool readImu(int i) {
+  if (BUS[i] == 0) return readRaw(Wire, ADDR[i]);
+  return readRaw(Wire1, ADDR[i]);
+}
+
+float accAngle(int i) {
+  if (MOUNT[i] == FRONT) return atan2(az, ay) * RAD_TO_DEG;
+  if (MOUNT[i] == TOP) return atan2(-ay, az) * RAD_TO_DEG;
+  return atan2(SIDE * ax, ay) * RAD_TO_DEG;
+}
+
+float gyroRate(int i) {
+  if (MOUNT[i] == LATERAL) return SIDE * gz;
+  return -gx;
+}
+
+void calibrate() {
+  Serial.println("# calibrating - stand still for 3 s");
+  float sumA[3] = {0, 0, 0};
+  float sumG[3] = {0, 0, 0};
+  int n[3] = {0, 0, 0};
+  unsigned long start = millis();
+  while (millis() - start < CAL_MS) {
+    for (int i = 0; i < N; i++) {
+      if (ok[i] && readImu(i)) {
+        sumA[i] += accAngle(i);
+        sumG[i] += gyroRate(i);
+        n[i]++;
+      }
+    }
+    delay(10);
+  }
+  for (int i = 0; i < N; i++) {
+    offset[i] = n[i] > 0 ? sumA[i] / n[i] : 0;
+    bias[i] = n[i] > 0 ? sumG[i] / n[i] : 0;
+    angle[i] = 0;
+    Serial.print("# ");
+    Serial.print(NAME[i]);
+    Serial.print(" standing angle ");
+    Serial.print(offset[i], 2);
+    Serial.print(" deg, gyro bias ");
+    Serial.print(bias[i], 2);
+    Serial.println(" deg/s");
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(SDA0, SCL0, 400000);   // short bus inside the hub
+  Wire1.begin(SDA1, SCL1, 100000);  // ~1 m cable to the shank and foot pods: start at 100 kHz
+  for (int i = 0; i < N; i++) {
+    if (BUS[i] == 0) ok[i] = initMpu(Wire, ADDR[i]);
+    else ok[i] = initMpu(Wire1, ADDR[i]);
+    Serial.print("# ");
+    Serial.print(NAME[i]);
+    Serial.print(ok[i] ? " found at 0x" : " NOT FOUND at 0x");
+    Serial.println(ADDR[i], HEX);
+  }
+  calibrate();
+  Serial.println("t_ms,thigh,shank,foot,knee,ankle");
+  lastUs = micros();
+  nextUs = lastUs + PERIOD_US;
+}
+
+void loop() {
+  unsigned long now = micros();
+  if ((long)(now - nextUs) < 0) return;  // wait for the next 10 ms tick
+  nextUs += PERIOD_US;
+  float dt = (now - lastUs) / 1000000.0;
+  lastUs = now;
+
+  for (int i = 0; i < N; i++) {
+    if (!ok[i] || !readImu(i)) continue;
+    float a = accAngle(i) - offset[i];   // from gravity: wrong while the leg accelerates
+    float w = gyroRate(i) - bias[i];     // from the gyro: smooth but drifts
+    // complementary filter; the gravity correction is skipped during swing and heel strike,
+    // when the pod's own acceleration makes |a| differ from 1 g
+    float norm = sqrt(ax * ax + ay * ay + az * az);
+    float k = fabs(norm - 1.0) < GATE_G ? 1 - ALPHA : 0;
+    angle[i] = (1 - k) * (angle[i] + w * dt) + k * a;
+  }
+  float knee = angle[0] - angle[1];
+  float ankle = angle[1] - angle[2];
+
+  Serial.print(millis());
+  Serial.print(',');
+  Serial.print(angle[0], 1);
+  Serial.print(',');
+  Serial.print(angle[1], 1);
+  Serial.print(',');
+  Serial.print(angle[2], 1);
+  Serial.print(',');
+  Serial.print(knee, 1);
+  Serial.print(',');
+  Serial.println(ankle, 1);
 }
 `;

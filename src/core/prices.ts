@@ -9,6 +9,7 @@ import type { Project } from "./types";
 
 const PART_USD: Record<string, number> = {
   led: 0.1,
+  mpu6050: 2.5,
   "rgb-led": 0.3,
   buzzer: 0.5,
   "servo-sg90": 2.5,
@@ -94,7 +95,8 @@ export function bomOf(p: Pick<Project, "boardId" | "parts">): { lines: BomLine[]
   const board = getBoard(p.boardId);
   const lines = new Map<string, BomLine>();
   for (const inst of p.parts) {
-    if (isBoard(inst)) continue;
+    // the walking leg is a motion model, not something you buy
+    if (isBoard(inst) || inst.type === "gait-leg") continue;
     const def = getPart(inst.type);
     const each = partPrice(inst.type) ?? 0;
     const l = lines.get(inst.type) ?? { name: def?.name ?? inst.type, labels: [], qty: 0, each };

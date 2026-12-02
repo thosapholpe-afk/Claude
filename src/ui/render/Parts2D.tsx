@@ -495,6 +495,119 @@ export const Part2D = memo(function Part2D({ inst, def, live, t }: { inst: PartI
           <PinLabels def={def} side="top" />
         </g>
       );
+    case "mpu6050": {
+      const seg = String(inst.props.segment ?? "static");
+      return (
+        <g>
+          <Pcb w={21.2} h={16.4} color="#1d5fa8" rx={0.8} />
+          {[2.1, 19.1].map((x) => (
+            <circle key={x} cx={x} cy={2.1} r={1.3} fill="#0b0b0d" stroke="#d9b25a" strokeWidth={0.4} />
+          ))}
+          {/* MPU-6050 QFN, regulator, passives */}
+          <rect x={8.6} y={3.6} width={4} height={4} rx={0.3} fill="#141518" />
+          <circle cx={9.1} cy={4.1} r={0.25} fill="#5a5f66" />
+          <rect x={4.2} y={4.4} width={2.8} height={1.7} rx={0.2} fill="#1b1d20" />
+          <rect x={14.2} y={4.0} width={1.4} height={0.8} fill="#c8a372" />
+          <rect x={14.2} y={5.6} width={1.4} height={0.8} fill="#c8a372" />
+          <rect x={5.0} y={7.4} width={1.4} height={0.8} fill="#c8a372" />
+          <circle cx={3.0} cy={9.6} r={0.55} fill={L.powered ? "#ff3b30" : "#4d2a28"} />
+          {/* axis marks: X across, Y along the limb */}
+          <g stroke="#f1f5f2" strokeWidth={0.28} fill="#f1f5f2">
+            <line x1={15.4} y1={10.6} x2={18.6} y2={10.6} />
+            <path d="M18.9 10.6 l-0.9 -0.45 v0.9 Z" />
+            <line x1={15.4} y1={10.6} x2={15.4} y2={7.2} />
+            <path d="M15.4 6.9 l-0.45 0.9 h0.9 Z" />
+          </g>
+          <text x={19.3} y={9.9} fontSize={0.95} fill="#f1f5f2" fontFamily="Chakra Petch" fontWeight={700}>
+            X
+          </text>
+          <text x={16.0} y={7.4} fontSize={0.95} fill="#f1f5f2" fontFamily="Chakra Petch" fontWeight={700}>
+            Y
+          </text>
+          <text x={7.6} y={10.0} fontSize={1.2} fill="#fff" textAnchor="middle" fontFamily="Chakra Petch" fontWeight={700}>
+            GY-521
+          </text>
+          <text x={7.6} y={11.7} fontSize={0.9} fill="#cfe0ff" textAnchor="middle" fontFamily="IBM Plex Mono">
+            {(L.text?.[0] ?? "0x68") + (seg !== "static" ? ` · ${seg}` : "")}
+          </text>
+          <HeaderPins def={def} />
+          <PinLabels def={def} side="top" />
+        </g>
+      );
+    }
+    case "gait-leg": {
+      const D = Math.PI / 180;
+      const [th = 0, sh = 0, ft = 0, ph = NaN] = L.pose ?? [];
+      const hip = { x: 30, y: 16 };
+      const LT = 30;
+      const LS = 29;
+      const knee = { x: hip.x + LT * Math.sin(th * D), y: hip.y + LT * Math.cos(th * D) };
+      const ank = { x: knee.x + LS * Math.sin(sh * D), y: knee.y + LS * Math.cos(sh * D) };
+      const fd = { x: Math.cos(ft * D), y: -Math.sin(ft * D) };
+      const heel = { x: ank.x - 3.5 * fd.x + 1.6 * fd.y * -1, y: ank.y - 3.5 * fd.y + 3.2 };
+      const toe = { x: ank.x + 12 * fd.x, y: ank.y + 12 * fd.y + 3.2 };
+      const along = (a: { x: number; y: number }, b: { x: number; y: number }, f: number) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
+      const tPod = along(hip, knee, 0.55);
+      const sPod = along(knee, ank, 0.42);
+      const fPod = along(ank, toe, 0.45);
+      const walking = !Number.isNaN(ph);
+      const stance = walking && ph < 0.6;
+      const kneeDeg = th - sh;
+      const ankleDeg = sh - ft;
+      const pod = (p: { x: number; y: number }, rot: number, w: number, h: number, dx: number, dy: number, label: string, big?: boolean) => (
+        <g transform={`translate(${p.x} ${p.y}) rotate(${rot})`}>
+          <rect x={dx - w / 2} y={dy - h / 2} width={w} height={h} rx={0.9} fill={big ? "#1d6ff2" : "#3d8bff"} stroke="#0b2552" strokeWidth={0.3} />
+          <path d={`M${dx} ${dy - h / 2 + 0.8} l-0.9 1.2 h1.8 Z`} fill="#e8f0ff" />
+          <text x={dx} y={dy + h / 2 + 2.2} fontSize={1.5} textAnchor="middle" fill="#cfe0ff" fontFamily="Chakra Petch" fontWeight={700}>
+            {label}
+          </text>
+        </g>
+      );
+      return (
+        <g>
+          <rect x={0.6} y={0.6} width={70} height={96} rx={2} fill="#000" opacity={0.18} filter="url(#tc-soft)" />
+          <rect width={70} height={96} rx={2} fill="rgba(20,32,60,0.55)" stroke="rgba(125,211,252,0.35)" strokeWidth={0.3} />
+          <text x={3} y={5.4} fontSize={2.4} fill="#e8f0ff" fontFamily="Chakra Petch" fontWeight={700}>
+            {inst.label} · walking leg
+          </text>
+          <text x={67} y={5.4} fontSize={1.9} textAnchor="end" fill="#a7b6d6" fontFamily="IBM Plex Mono">
+            {Number(inst.props.cadence ?? 104)} steps/min
+          </text>
+          {/* ground and pelvis */}
+          <line x1={4} y1={81} x2={66} y2={81} stroke="#6c7ea6" strokeWidth={0.5} strokeDasharray="1.6 1" />
+          <rect x={hip.x - 7} y={hip.y - 6} width={14} height={6} rx={2} fill="#33476e" />
+          {/* thigh, shank, foot */}
+          <g strokeLinecap="round" fill="none">
+            <line x1={hip.x} y1={hip.y} x2={knee.x} y2={knee.y} stroke="#c9d4e6" strokeWidth={6.5} />
+            <line x1={knee.x} y1={knee.y} x2={ank.x} y2={ank.y} stroke="#c9d4e6" strokeWidth={4.8} />
+            <path d={`M${heel.x} ${heel.y} L${ank.x} ${ank.y} L${toe.x} ${toe.y} Z`} stroke="#c9d4e6" strokeWidth={2.6} strokeLinejoin="round" fill="#c9d4e6" />
+          </g>
+          {[hip, knee, ank].map((j, i) => (
+            <circle key={i} cx={j.x} cy={j.y} r={1.5} fill="#0b2552" stroke="#7dd3fc" strokeWidth={0.4} />
+          ))}
+          {pod(tPod, -th, 6, 8, 0, 0, "THIGH", true)}
+          {pod(sPod, -sh, 3.6, 4.6, 3.6, 0, "SHANK")}
+          {pod(fPod, -ft, 4.6, 3.4, 0, -2.6, "FOOT")}
+          {/* joint angles */}
+          <text x={knee.x + 5} y={knee.y + 1} fontSize={2} fill="#f5c542" fontFamily="IBM Plex Mono" fontWeight={600}>
+            {kneeDeg.toFixed(0)}°
+          </text>
+          <text x={ank.x - 4} y={ank.y - 2.2} fontSize={2} textAnchor="end" fill="#f5c542" fontFamily="IBM Plex Mono" fontWeight={600}>
+            {ankleDeg.toFixed(0)}°
+          </text>
+          {/* gait phase: stance 0-60 %, swing 60-100 % */}
+          <rect x={4} y={86} width={37.2} height={3} fill={stance ? "#1d6ff2" : "#1d6ff244"} />
+          <rect x={41.2} y={86} width={24.8} height={3} fill={walking && !stance ? "#f5c542" : "#f5c54244"} />
+          {walking && <rect x={4 + ph * 62 - 0.4} y={85} width={0.8} height={5} fill="#fff" />}
+          <text x={4} y={93.4} fontSize={1.8} fill="#a7b6d6" fontFamily="IBM Plex Mono">
+            {walking ? (stance ? "stance" : "swing") : "standing still"}
+          </text>
+          <text x={66} y={93.4} fontSize={1.8} textAnchor="end" fill="#a7b6d6" fontFamily="IBM Plex Mono">
+            knee {kneeDeg.toFixed(0)}° · ankle {ankleDeg.toFixed(0)}°
+          </text>
+        </g>
+      );
+    }
     case "ds18b20":
       return (
         <g>

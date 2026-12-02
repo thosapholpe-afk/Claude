@@ -1,5 +1,6 @@
 import type { BoardDef, Cap, CustomSensorDef, EnvKey, PartCategory, PartInstance, PartPin, PinRole, PropSpec } from "./types";
 import { type EnvState, vibAccel, vnoise } from "./env";
+import { gaitParams, gaitPose, segmentAngle, type Segment } from "./gait";
 
 /** Live visual / measured state a part exposes after each solve. */
 export interface PartLive {
@@ -25,6 +26,8 @@ export interface PartLive {
   pos?: number;
   /** Small status LEDs (reed switches a0 / a1). */
   leds?: boolean[];
+  /** Walking leg: thigh, shank, foot angles (°) and gait phase (NaN while standing). */
+  pose?: number[];
 }
 
 /** Context handed to a part while the solver builds the conductance matrix. */
@@ -58,6 +61,8 @@ export interface PostCtx extends StampCtx {
   lib: Record<string, unknown>;
   /** Another part wired to this pin (optionally of given types): its props, memory and library state. */
   peer(pin: string, types?: string[]): { id: string; type: string; props: PartInstance["props"]; mem: Record<string, number>; lib: Record<string, unknown> } | undefined;
+  /** The first part of a type anywhere on the canvas, wired or not (e.g. the walking leg an IMU is strapped to). */
+  find(type: string): { id: string; props: PartInstance["props"] } | undefined;
 }
 
 export interface PartDef {
@@ -715,6 +720,110 @@ export const PARTS: PartDef[] = [
       digitalOut(c, "DO", "GND", loud, s);
     },
     post: (c) => ({ powered: c.supply("VCC", "GND") > 3, indicator: Boolean(c.mem.det), reading: c.env.sound, readingUnit: "dB" }),
+  },
+  // ------------------------------------------------------------------ motion / gait
+  {
+    type: "mpu6050",
+    name: "MPU6050 IMU (GY-521, I²C)",
+    category: "sensor",
+    description:
+      "6-axis accelerometer + gyroscope on a GY-521 board, read over I²C (Wire or Wire1, raw registers: PWR_MGMT_1 0x6B, ACCEL_XOUT_H 0x3B…GYRO_ZOUT_L 0x48, WHO_AM_I 0x75). AD0 low = 0x68, AD0 to VCC = 0x69. Strap it to a segment of a Walking leg to measure gait; Y runs along the limb toward the hip, Z out of the skin.",
+    w: 21.2,
+    h: 16.4,
+    h3: 3,
+    pins: [
+      pin("VCC", "VCC", 1.71, 15.1, "vcc"),
+      pin("GND", "GND", 4.25, 15.1, "gnd"),
+      pin("SCL", "SCL", 6.79, 15.1, "scl", "scl"),
+      pin("SDA", "SDA", 9.33, 15.1, "sda", "sda"),
+      pin("XDA", "XDA", 11.87, 15.1, "nc"),
+      pin("XCL", "XCL", 14.41, 15.1, "nc"),
+      pin("AD0", "AD0", 16.95, 15.1, "digital-in"),
+      pin("INT", "INT", 19.49, 15.1, "nc"),
+    ],
+    props: [
+      {
+        key: "segment",
+        label: "Strapped to",
+        type: "select",
+        default: "static",
+        options: [
+          { value: "static", label: "Nothing (lying still)" },
+          { value: "thigh", label: "Thigh" },
+          { value: "shank", label: "Shank (shin)" },
+          { value: "foot", label: "Foot" },
+        ],
+      },
+      {
+        key: "mount",
+        label: "Mounted on",
+        type: "select",
+        default: "lateral",
+        options: [
+          { value: "lateral", label: "Side of the limb (Z lateral)" },
+          { value: "front", label: "Front of the limb (Z forward)" },
+          { value: "top", label: "Top of the foot (Z up)" },
+        ],
+      },
+      { key: "leg", label: "Leg", type: "select", default: "right", options: [{ value: "right", label: "Right" }, { value: "left", label: "Left" }] },
+      { key: "tilt", label: "Mounting tilt", type: "number", default: 0, min: -30, max: 30, step: 0.5, unit: "°" },
+    ],
+    supplyMin: 2.4,
+    lib: "Wire.h",
+    keywords: ["mpu6050", "mpu-6050", "gy-521", "imu", "gyro", "gyroscope", "accelerometer", "gait", "ไจโร", "ความเร่ง", "การเดิน", "imu ขา"],
+    stamp: (c) => {
+      c.R(c.n("SDA"), c.n("VCC"), 4_700);
+      c.R(c.n("SCL"), c.n("VCC"), 4_700);
+      c.R(c.n("AD0"), c.n("GND"), 4_700);
+      c.R(c.n("VCC"), c.n("GND"), 1_200);
+    },
+    post: (c) => {
+      const powered = c.supply("VCC", "GND") > 2.3;
+      const addr = c.v(c.n("AD0")) - c.v(c.n("GND")) > 1.5 ? 0x69 : 0x68;
+      const seg = String(c.props.segment ?? "static") as Segment;
+      const leg = c.find("gait-leg");
+      const g = gaitParams(leg?.props);
+      const tilt = Number(c.props.tilt ?? 0);
+      const ang = (seg === "static" ? 0 : segmentAngle(gaitPose(c.t, g, c.props.leg === "left" ? "left" : "right"), seg)) + tilt;
+      return {
+        powered,
+        reading: ang,
+        readingUnit: "°",
+        text: [`0x${addr.toString(16)}`, seg === "static" ? "still" : seg],
+        angle: ang,
+        warn: powered && seg !== "static" && !leg ? "Strapped to a leg segment but there is no Walking leg on the canvas — using the default gait" : undefined,
+      };
+    },
+  },
+  {
+    type: "gait-leg",
+    name: "Walking leg (gait model)",
+    category: "actuator",
+    description:
+      "A leg that stands still for a few seconds (calibration), then walks: thigh, shank and foot follow normal adult sagittal-plane gait. MPU6050s set to Thigh / Shank / Foot move with it. Lower the peak knee flexion to mimic a stiff knee after surgery.",
+    w: 70,
+    h: 96,
+    h3: 120,
+    pins: [],
+    props: [
+      { key: "cadence", label: "Cadence", type: "number", default: 104, min: 40, max: 150, step: 1, unit: "steps/min" },
+      { key: "kneePeak", label: "Peak knee flexion", type: "number", default: 60, min: 10, max: 75, step: 1, unit: "°" },
+      { key: "stand", label: "Stand still first", type: "number", default: 4, min: 0, max: 30, step: 0.5, unit: "s" },
+      { key: "pattern", label: "Activity", type: "select", default: "walk", options: [{ value: "walk", label: "Walk" }, { value: "stand", label: "Stand still" }] },
+    ],
+    keywords: ["gait", "leg", "walking", "rehab", "knee", "ankle", "การเดิน", "ขา", "เข่า", "ข้อเท้า", "กายภาพ"],
+    post: (c) => {
+      const pose = gaitPose(c.t, gaitParams(c.props));
+      const stance = pose.walking && pose.phase < 0.6;
+      return {
+        on: pose.walking,
+        pose: [pose.thigh, pose.shank, pose.foot, pose.phase],
+        angle: pose.knee,
+        reading: pose.knee,
+        readingUnit: "° knee",
+        text: [pose.walking ? (stance ? "stance" : "swing") : "standing", `knee ${pose.knee.toFixed(0)}°`, `ankle ${pose.ankle.toFixed(0)}°`],
+      };
+    },
   },
   // ------------------------------------------------------------------ more sensors
   {

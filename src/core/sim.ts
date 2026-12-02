@@ -405,6 +405,26 @@ export class SimEngine implements Hal {
     return undefined;
   }
 
+  findI2CAll(types: string[], sda?: string, scl?: string) {
+    const b = this.boardInstId();
+    const nSda = this.topo.nodeOf.get(epKey(b, sda ?? this.board.i2c.sda));
+    const nScl = this.topo.nodeOf.get(epKey(b, scl ?? this.board.i2c.scl));
+    if (nSda === undefined || nScl === undefined) return [];
+    const out: { id: string; type: string; props: Record<string, unknown> }[] = [];
+    for (const inst of this.parts) {
+      if (!types.includes(inst.type)) continue;
+      if (this.topo.nodeOf.get(epKey(inst.id, "SDA")) !== nSda || this.topo.nodeOf.get(epKey(inst.id, "SCL")) !== nScl) continue;
+      if (this.partSupply(inst.id, "VCC", "GND") < 2.3) continue;
+      out.push({ id: inst.id, type: inst.type, props: inst.props });
+    }
+    return out;
+  }
+
+  findType(type: string) {
+    const inst = this.parts.find((p) => p.type === type);
+    return inst ? { id: inst.id, props: inst.props } : undefined;
+  }
+
   partSupply(partId: string, vcc: string, gnd: string) {
     const res = this.solve(false);
     const a = this.topo.nodeOf.get(epKey(partId, vcc));
@@ -656,7 +676,8 @@ export class SimEngine implements Hal {
     const raf = typeof requestAnimationFrame !== "undefined" ? requestAnimationFrame : (cb: (t: number) => void) => setTimeout(() => cb(performance.now()), 16) as unknown as number;
     const step = (now: number) => {
       if (!this.running) return;
-      const dt = Math.min(100, now - this.lastFrameWall);
+      // rAF timestamps can be older than the performance.now() taken at start(): never step backwards
+      const dt = Math.max(0, Math.min(100, now - this.lastFrameWall));
       this.lastFrameWall = now;
       void this.frame(dt);
       this.rafId = raf(step);
@@ -676,7 +697,7 @@ export class SimEngine implements Hal {
   async frame(realDt: number) {
     if (this.inFrame || this.paused || !this.running) return;
     this.inFrame = true;
-    const target = this.t + realDt * this.speed;
+    const target = this.t + Math.max(0, realDt) * this.speed;
     this.frameTarget = target;
     const wall0 = performance.now();
     let lag = false;

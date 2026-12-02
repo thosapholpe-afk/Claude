@@ -32,6 +32,10 @@ export interface Hal {
   readDigital(pinId: string): 0 | 1;
   findPart(pinId: string, types: string[]): { id: string; pin: string; props: Record<string, unknown> } | undefined;
   findI2C(types: string[], sda?: string, scl?: string): { id: string; props: Record<string, unknown> } | undefined;
+  /** Every powered device of these types on the bus whose SDA/SCL join the given board pins. */
+  findI2CAll(types: string[], sda?: string, scl?: string): { id: string; type: string; props: Record<string, unknown> }[];
+  /** The first part of a type anywhere on the canvas, wired or not. */
+  findType(type: string): { id: string; props: Record<string, unknown> } | undefined;
   partSupply(partId: string, vcc: string, gnd: string): number;
   trigFired(partId: string, trigPin: string): boolean;
   env(): EnvState;

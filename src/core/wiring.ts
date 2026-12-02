@@ -379,7 +379,9 @@ export function runWireCommand(project: Project, text: string): CommandResult {
     const prefer: Record<string, string> = {};
     if (a.kind === "board" && a.board) {
       const bp = a.board;
-      if (pin.need && bp.kind === "gpio" && !bp.caps.includes(pin.need)) {
+      // ESP32 routes I²C to any GPIO through its pin matrix (Wire.begin(sda, scl))
+      const anyI2C = board.family === "esp32" && (pin.need === "sda" || pin.need === "scl");
+      if (pin.need && bp.kind === "gpio" && !bp.caps.includes(pin.need) && !anyI2C) {
         log.push(`⚠ ${bp.label} lacks ${pin.need.toUpperCase()} — ${inst.label}.${pin.label} may not work there`);
       }
       if (bp.inputOnly && boardDrives(pin.role)) log.push(`⚠ ${bp.label} is input-only; it cannot drive ${inst.label}`);
