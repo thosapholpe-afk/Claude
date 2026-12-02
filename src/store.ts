@@ -521,17 +521,52 @@ engine.onSerial((lines) => {
  * by default) creates that project in this browser and opens it. The hash is replaced first, so a
  * reload or the back button never creates it twice.
  */
-let deepLinkDone = false;
+const PENDING = "tconnect.pendingNew";
+// remember a "#/new?…" link across a sign-in redirect (which drops the hash)
+if (typeof location !== "undefined" && location.hash.startsWith("#/new")) {
+  try {
+    sessionStorage.setItem(PENDING, location.hash);
+  } catch {
+    /* ignore */
+  }
+}
 export function handleDeepLink() {
-  if (deepLinkDone || typeof location === "undefined" || !location.hash.startsWith("#/new")) return;
-  deepLinkDone = true;
-  const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  if (typeof location === "undefined") return;
+  let hash = location.hash.startsWith("#/new") ? location.hash : "";
+  try {
+    hash ||= sessionStorage.getItem(PENDING) ?? "";
+    sessionStorage.removeItem(PENDING);
+  } catch {
+    /* ignore */
+  }
+  if (!hash.startsWith("#/new")) return;
+  const q = new URLSearchParams(hash.split("?")[1] ?? "");
   history.replaceState(null, "", "#/");
   const tpl = TEMPLATES.find((t) => t.id === q.get("template"));
+  if (q.get("template") && !tpl) {
+    // this tab runs an older build that does not know the template yet: load the latest one
+    try {
+      if (sessionStorage.getItem("tconnect.reloadForNew") !== hash) {
+        sessionStorage.setItem("tconnect.reloadForNew", hash);
+        sessionStorage.setItem(PENDING, hash);
+        location.reload();
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   const boardParam = q.get("board");
   const board = boardParam && BOARDS.some((b) => b.id === boardParam) ? boardParam : tpl?.boards?.[0] ?? "esp32-devkit-v1";
   const name = (q.get("name") ?? "").trim().slice(0, 80) || tpl?.name || "Untitled project";
   useStudio.getState().createProject({ name, boardId: board, template: tpl && templateSupports(tpl, board) ? tpl.id : undefined });
+}
+
+// a link pasted into a tab that is already open only changes the hash
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => {
+    if (location.hash.startsWith("#/new") && useStudio.getState().user) handleDeepLink();
+  });
 }
 
 // back / forward buttons move between the projects home and the editor
